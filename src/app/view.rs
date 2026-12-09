@@ -44,12 +44,10 @@ impl eframe::App for App {
         if self.runner.running {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
-        if let Some(rx) = &self.python_rx
-            && let Ok((path, version)) = rx.try_recv()
-        {
-            self.python = path;
-            self.python_version = version;
+        let search = self.python_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(search) = search {
             self.python_rx = None;
+            self.apply_found(search);
         }
     }
 
@@ -124,6 +122,7 @@ impl eframe::App for App {
         for a in queued {
             self.perform(ctx, a);
         }
+        self.offer_venv();
 
         // The keyboard belongs to whatever is on top. While a sheet or menu
         // is open nothing beneath it may keep focus, or Return on an alert

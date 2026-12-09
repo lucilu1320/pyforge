@@ -75,6 +75,7 @@ pub enum Action {
     ZoomReset,
     PickInterpreter,
     SetInterpreter(PathBuf),
+    TrustFolder(PathBuf),
     NewFilePrompt(PathBuf),
     NewFolderPrompt(PathBuf),
     CreateFile(PathBuf),
@@ -96,6 +97,15 @@ struct Toast {
     error: bool,
 }
 
+/// A project's own interpreter, waiting for the user to say whether to use it.
+struct VenvOffer {
+    folder: PathBuf,
+    python: PathBuf,
+}
+
+/// The result of an interpreter search, and the folder it was made for.
+type Search = (runner::Found, Option<PathBuf>);
+
 pub struct App {
     env: Env,
     settings: Settings,
@@ -111,7 +121,11 @@ pub struct App {
     overlay: Overlay,
     python: Option<PathBuf>,
     python_version: String,
-    python_rx: Option<std::sync::mpsc::Receiver<(Option<PathBuf>, String)>>,
+    python_rx: Option<std::sync::mpsc::Receiver<Search>>,
+    venv_offer: Option<VenvOffer>,
+    /// Folders already asked about, so that an answer holds until the app is
+    /// started again.
+    venv_asked: Vec<PathBuf>,
     ctx: Context,
     toast: Option<Toast>,
     queue: Vec<Action>,
@@ -214,6 +228,8 @@ impl App {
             python: settings.python.clone(),
             python_version: String::new(),
             python_rx: None,
+            venv_offer: None,
+            venv_asked: Vec::new(),
             ctx: cc.egui_ctx.clone(),
             toast: None,
             queue: Vec::new(),
@@ -283,20 +299,73 @@ impl App {
     fn resolve_python(&mut self) {
         let preferred = self.settings.python.clone();
         let project = self.project().map(|p| p.to_path_buf());
+        let trusted = project.as_deref().is_some_and(|p| self.settings.trusts(p));
         let ctx = self.ctx.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel::<Search>();
         std::thread::spawn(move || {
-            let found = preferred
-                .filter(|p| p.components().count() == 1 || p.is_file())
-                .or_else(|| runner::discover(project.as_deref()));
-            let version = found
-                .as_ref()
-                .map(|p| runner::version_of(p))
-                .unwrap_or_default();
-            let _ = tx.send((found, version));
+            let found = runner::resolve(preferred, project.as_deref(), trusted);
+            let _ = tx.send((found, project));
             ctx.request_repaint();
         });
         self.python_rx = Some(rx);
+    }
+
+    /// Takes the result of a search. A project interpreter that was held back
+    /// is kept to ask about, once per folder until the app is started again.
+    fn apply_found(&mut self, (found, project): Search) {
+        self.python = found.python;
+        self.python_version = found.version;
+        self.venv_offer = match (project, found.held_back) {
+            (Some(folder), Some(python)) if !self.venv_asked.contains(&folder) => {
+                Some(VenvOffer { folder, python })
+            }
+            _ => None,
+        };
+    }
+
+    /// Asks whether to use the project's own interpreter. Using it means
+    /// running a program that came with the folder, so the user decides.
+    fn offer_venv(&mut self) {
+        if self.overlay.is_open() {
+            return;
+        }
+        let Some(offer) = self.venv_offer.take() else {
+            return;
+        };
+        if self.project() != Some(offer.folder.as_path()) {
+            return;
+        }
+        self.venv_asked.push(offer.folder.clone());
+        let folder = offer
+            .folder
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let env = offer
+            .python
+            .strip_prefix(&offer.folder)
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .unwrap_or_default();
+        let s = self.next_serial();
+        // Neither button is prominent, so Return takes the first one and
+        // cannot agree by accident: the sheet may open while the user types.
+        self.overlay = Overlay::Confirm(Confirm::new(
+            "Use the Python in this folder?",
+            &format!(
+                "“{folder}” has its own Python in “{env}”. Using it means running a program from this folder, so only use it if you trust where the folder came from. Otherwise PyForge keeps to the Python installed on this computer."
+            ),
+            vec![
+                ("Don’t Use".into(), Btn::Glass, vec![]),
+                (
+                    "Use This Python".into(),
+                    Btn::Glass,
+                    vec![Action::TrustFolder(offer.folder)],
+                ),
+            ],
+            s,
+        ));
     }
 
     fn start_dir(&self) -> PathBuf {
@@ -657,9 +726,8 @@ impl App {
                 self.output_open = true;
                 if let Some(rx) = self.python_rx.take() {
                     // Still probing: this is the one place worth waiting for it.
-                    if let Ok((path, version)) = rx.recv_timeout(Duration::from_secs(5)) {
-                        self.python = path;
-                        self.python_version = version;
+                    if let Ok(search) = rx.recv_timeout(Duration::from_secs(5)) {
+                        self.apply_found(search);
                     }
                 }
                 match self.python.clone() {
@@ -846,12 +914,22 @@ impl App {
                 self.overlay =
                     Overlay::Files(FileDialog::new(FileMode::Interpreter, &start, "", s));
             }
+            Action::TrustFolder(folder) => {
+                self.settings.trust(&folder);
+                self.persist();
+                self.resolve_python();
+            }
             Action::SetInterpreter(p) => {
                 let version = runner::version_of(&p);
                 if version.to_lowercase().starts_with("python") {
                     self.settings.python = Some(p.clone());
                     self.python = Some(p);
                     self.python_version = version;
+                    // A picked interpreter comes first, so there is nothing
+                    // left to ask about the folder's own, and a search that
+                    // is still running must not replace the pick.
+                    self.venv_offer = None;
+                    self.python_rx = None;
                     self.persist();
                 } else {
                     self.toast("That file doesn’t look like a Python interpreter", true);

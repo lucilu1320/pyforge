@@ -150,9 +150,19 @@ Clicking a line number selects that line.
 PyForge looks for an interpreter in this order and uses the first one it finds:
 
 1. The one you picked, if you picked one.
-2. A virtual environment in the open folder named `.venv`, `venv` or `env`.
+2. A virtual environment in the open folder named `.venv`, `venv` or `env`,
+   once you have agreed to use it.
 3. `python3`, `python` or `py` on your `PATH`.
 4. `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `/usr/bin/python3`.
+
+A folder's own environment is a program that came with the folder, so PyForge
+asks before using it and does not run it until you agree. If you agree, it
+remembers that for the folder. If you decline, it uses the next interpreter in
+the list and asks again the next time it starts.
+
+PyForge remembers the folder by where it is, not by what is in it. To take
+your agreement back, delete the folder's `trusted=` line from the
+[settings file](#settings).
 
 The interpreter's version shows at the bottom right of the window. Click it, or
 choose **Python Interpreter…** from the **⋯** menu, to pick a different one.

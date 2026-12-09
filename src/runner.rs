@@ -332,18 +332,58 @@ fn pump<R: Read + Send + 'static>(r: R, stream: Stream, tx: Sender<Msg>) {
     });
 }
 
-/// Finds an interpreter: the project's virtual environment first, then PATH.
-pub fn discover(project: Option<&Path>) -> Option<PathBuf> {
-    if let Some(root) = project {
-        for venv in [".venv", "venv", "env"] {
-            for rel in ["bin/python3", "bin/python", "Scripts/python.exe"] {
-                let p = root.join(venv).join(rel);
-                if p.is_file() {
-                    return Some(p);
-                }
+/// What the search for an interpreter settled on.
+pub struct Found {
+    /// The interpreter to run scripts with, if there is one.
+    pub python: Option<PathBuf>,
+    /// What it prints for `--version`. Empty when there is no interpreter.
+    pub version: String,
+    /// The project's own interpreter, when it was passed over because the
+    /// folder is not trusted. It has not been run.
+    pub held_back: Option<PathBuf>,
+}
+
+/// Settles on an interpreter: the one the user picked, then the project's
+/// virtual environment, then the system's.
+///
+/// The project's own interpreter is only used, or even asked for its version,
+/// when `trusted` says the user has agreed to it for this folder. Otherwise it
+/// is reported in `held_back` and the system's interpreter is used instead.
+pub fn resolve(picked: Option<PathBuf>, project: Option<&Path>, trusted: bool) -> Found {
+    let picked = picked.filter(|p| p.components().count() == 1 || p.is_file());
+    let (python, held_back) = match picked {
+        Some(p) => (Some(p), None),
+        None => match project.and_then(project_venv) {
+            Some(venv) if trusted => (Some(venv), None),
+            venv => (discover_system(), venv),
+        },
+    };
+    let version = python.as_deref().map(version_of).unwrap_or_default();
+    Found {
+        python,
+        version,
+        held_back,
+    }
+}
+
+/// The interpreter of a virtual environment inside `root`, if there is one.
+///
+/// This only looks. It must not run what it finds: a downloaded project can
+/// put any program under one of these names.
+pub fn project_venv(root: &Path) -> Option<PathBuf> {
+    for venv in [".venv", "venv", "env"] {
+        for rel in ["bin/python3", "bin/python", "Scripts/python.exe"] {
+            let p = root.join(venv).join(rel);
+            if p.is_file() {
+                return Some(p);
             }
         }
     }
+    None
+}
+
+/// Finds an interpreter on PATH or where the system usually keeps one.
+fn discover_system() -> Option<PathBuf> {
     let works = |program: &Path| {
         let mut cmd = Command::new(program);
         cmd.arg("--version")
@@ -383,5 +423,121 @@ pub fn version_of(python: &Path) -> String {
             String::from_utf8_lossy(&s).trim().to_string()
         }
         Err(_) => "not found".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// Tests that start programs run one at a time. Otherwise a script one
+    /// test has just written can be refused ("text file busy") because
+    /// another test was starting a program at that moment.
+    static SPAWNING: Mutex<()> = Mutex::new(());
+
+    fn one_at_a_time() -> MutexGuard<'static, ()> {
+        SPAWNING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A scratch folder that is removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("pyforge-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Writes a stand-in interpreter. Where a script can be made runnable,
+    /// running it creates the file `marker`.
+    fn fake_python(at: &Path, marker: &Path) {
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        let script = format!(
+            "#!/bin/sh\ntouch '{}'\necho 'Python 9.9.9'\n",
+            marker.display()
+        );
+        fs::write(at, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// Where a virtual environment in `root` keeps its interpreter.
+    fn venv_python(root: &Path) -> PathBuf {
+        let rel = if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python3"
+        };
+        root.join(".venv").join(rel)
+    }
+
+    #[test]
+    fn an_untrusted_folders_interpreter_is_held_back_and_not_run() {
+        let _guard = one_at_a_time();
+        let dir = Scratch::new("untrusted");
+        let (venv, ran) = (venv_python(&dir.0), dir.0.join("ran"));
+        fake_python(&venv, &ran);
+
+        let found = resolve(None, Some(&dir.0), false);
+
+        assert_ne!(found.python, Some(venv.clone()));
+        assert_eq!(found.held_back, Some(venv));
+        assert!(!ran.exists(), "the folder's interpreter was run");
+    }
+
+    #[test]
+    fn a_trusted_folders_interpreter_is_used() {
+        let _guard = one_at_a_time();
+        let dir = Scratch::new("trusted");
+        let (venv, ran) = (venv_python(&dir.0), dir.0.join("ran"));
+        fake_python(&venv, &ran);
+
+        let found = resolve(None, Some(&dir.0), true);
+
+        assert_eq!(found.python, Some(venv));
+        assert_eq!(found.held_back, None);
+        #[cfg(unix)]
+        assert_eq!(found.version, "Python 9.9.9");
+    }
+
+    #[test]
+    fn a_picked_interpreter_comes_before_the_folders() {
+        let _guard = one_at_a_time();
+        let dir = Scratch::new("picked");
+        let (venv, ran) = (venv_python(&dir.0), dir.0.join("ran"));
+        fake_python(&venv, &ran);
+        let picked = dir.0.join("elsewhere").join("python3");
+        fake_python(&picked, &dir.0.join("picked-ran"));
+
+        let found = resolve(Some(picked.clone()), Some(&dir.0), false);
+
+        assert_eq!(found.python, Some(picked));
+        assert_eq!(found.held_back, None);
+        assert!(!ran.exists(), "the folder's interpreter was run");
+    }
+
+    #[test]
+    fn a_folder_without_an_environment_holds_nothing_back() {
+        let _guard = one_at_a_time();
+        let dir = Scratch::new("plain");
+
+        let found = resolve(None, Some(&dir.0), false);
+
+        assert_eq!(project_venv(&dir.0), None);
+        assert_eq!(found.held_back, None);
     }
 }

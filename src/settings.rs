@@ -2,7 +2,7 @@
 //! directory. No serde: the format is five lines and should stay readable.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::theme::Mode;
 
@@ -19,6 +19,8 @@ pub struct Settings {
     pub reduce_transparency: bool,
     pub reduce_motion: bool,
     pub recent: Vec<PathBuf>,
+    /// Folders whose own Python interpreter the user has agreed to use.
+    pub trusted: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             reduce_transparency: false,
             reduce_motion: false,
             recent: Vec::new(),
+            trusted: Vec::new(),
         }
     }
 }
@@ -62,12 +65,40 @@ fn config_file() -> PathBuf {
         .join("session.conf")
 }
 
+/// One `key=path` line, or nothing when the path cannot be stored safely.
+///
+/// The file holds one entry per line, so a path containing a line break would
+/// be read back as extra entries: a file named `a.py\npython=/tmp/x` would
+/// choose the interpreter. Such a path is left out of the session instead.
+///
+/// So is a path that starts or ends with a space: loading trims each value,
+/// and the trimmed path names a different place. For a trusted folder that
+/// would hand the trust to its neighbour.
+fn path_line(key: &str, path: &Path) -> String {
+    let text = path.display().to_string();
+    if text.chars().any(char::is_control) || text != text.trim() {
+        return String::new();
+    }
+    format!("{key}={text}\n")
+}
+
+/// Where a folder really is, so that one folder reached by two routes (a
+/// symbolic link, a `..`) counts as the same folder.
+fn real_location(folder: &Path) -> PathBuf {
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
 impl Settings {
     pub fn load() -> Self {
+        match fs::read_to_string(config_file()) {
+            Ok(raw) => Self::parse(&raw),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    /// Reads the text of a session file. Unknown lines are skipped.
+    fn parse(raw: &str) -> Self {
         let mut s = Settings::default();
-        let Ok(raw) = fs::read_to_string(config_file()) else {
-            return s;
-        };
         for line in raw.lines() {
             let Some((k, v)) = line.split_once('=') else {
                 continue;
@@ -96,6 +127,7 @@ impl Settings {
                 "reduce_transparency" => s.reduce_transparency = v == "1",
                 "reduce_motion" => s.reduce_motion = v == "1",
                 "recent" if !v.is_empty() => s.recent.push(PathBuf::from(v)),
+                "trusted" if !v.is_empty() => s.trusted.push(PathBuf::from(v)),
                 _ => {}
             }
         }
@@ -107,6 +139,11 @@ impl Settings {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
+        let _ = fs::write(path, self.serialize());
+    }
+
+    /// The text of the session file: one `key=value` entry per line.
+    fn serialize(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!("theme={}\n", self.mode.as_str()));
         out.push_str(&format!("font_size={}\n", self.font_size));
@@ -120,23 +157,140 @@ impl Settings {
         ));
         out.push_str(&format!("reduce_motion={}\n", self.reduce_motion as u8));
         if let Some(p) = &self.project {
-            out.push_str(&format!("project={}\n", p.display()));
+            out.push_str(&path_line("project", p));
         }
         if let Some(p) = &self.python {
-            out.push_str(&format!("python={}\n", p.display()));
+            out.push_str(&path_line("python", p));
         }
         for f in &self.open_files {
-            out.push_str(&format!("file={}\n", f.display()));
+            out.push_str(&path_line("file", f));
         }
         for r in self.recent.iter().take(8) {
-            out.push_str(&format!("recent={}\n", r.display()));
+            out.push_str(&path_line("recent", r));
         }
-        let _ = fs::write(path, out);
+        for t in &self.trusted {
+            out.push_str(&path_line("trusted", t));
+        }
+        out
+    }
+
+    /// Whether the user has agreed to use the interpreter inside `folder`.
+    /// Agreeing to a folder says nothing about the folders in or around it.
+    pub fn trusts(&self, folder: &Path) -> bool {
+        self.trusted.contains(&real_location(folder))
+    }
+
+    /// Records that the user agreed to use the interpreter inside `folder`.
+    pub fn trust(&mut self, folder: &Path) {
+        let folder = real_location(folder);
+        if !self.trusted.contains(&folder) {
+            self.trusted.push(folder);
+        }
     }
 
     pub fn remember_project(&mut self, p: &PathBuf) {
         self.recent.retain(|r| r != p);
         self.recent.insert(0, p.clone());
         self.recent.truncate(8);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(list: &[&str]) -> Vec<PathBuf> {
+        list.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn a_path_with_a_line_break_cannot_add_entries() {
+        let s = Settings {
+            project: Some(PathBuf::from("/tmp/p\npython=/tmp/evil-1")),
+            open_files: paths(&["/tmp/a.py\npython=/tmp/evil-2", "/tmp/b.py"]),
+            recent: paths(&["/tmp/r\r\npython=/tmp/evil-3"]),
+            trusted: paths(&["/tmp/t\ntrusted=/tmp/evil-folder"]),
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.serialize());
+        assert_eq!(back.python, None);
+        assert_eq!(back.trusted, paths(&[]));
+        assert_eq!(back.project, None);
+        assert_eq!(back.open_files, paths(&["/tmp/b.py"]));
+        assert_eq!(back.recent, paths(&[]));
+    }
+
+    #[test]
+    fn a_path_that_would_come_back_changed_is_left_out() {
+        // Loading trims each value, so these would name a different place.
+        let s = Settings {
+            python: Some(PathBuf::from("/usr/bin/python3 ")),
+            trusted: paths(&["/home/me/project ", "/home/me/other\u{a0}"]),
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.serialize());
+        assert_eq!(back.python, None);
+        assert!(!back.trusts(Path::new("/home/me/project")));
+        assert!(!back.trusts(Path::new("/home/me/other")));
+        assert_eq!(back.trusted, paths(&[]));
+    }
+
+    #[test]
+    fn ordinary_paths_come_back_as_saved() {
+        let s = Settings {
+            project: Some(PathBuf::from("/home/me/my project")),
+            python: Some(PathBuf::from("/usr/bin/python3")),
+            open_files: paths(&["/home/me/my project/a=b.py", "/home/me/ünï.py"]),
+            recent: paths(&["/home/me/my project", "/home/me/other"]),
+            ..Settings::default()
+        };
+        let back = Settings::parse(&s.serialize());
+        assert_eq!(back.project, Some(PathBuf::from("/home/me/my project")));
+        assert_eq!(back.python, Some(PathBuf::from("/usr/bin/python3")));
+        assert_eq!(
+            back.open_files,
+            paths(&["/home/me/my project/a=b.py", "/home/me/ünï.py"])
+        );
+        assert_eq!(
+            back.recent,
+            paths(&["/home/me/my project", "/home/me/other"])
+        );
+    }
+
+    #[test]
+    fn a_folder_is_trusted_only_after_the_user_agrees() {
+        let project = Path::new("/home/me/project");
+        let mut s = Settings::default();
+        assert!(!s.trusts(project));
+
+        s.trust(project);
+
+        assert!(s.trusts(project));
+        assert!(!s.trusts(Path::new("/home/me/project/inner")));
+        assert!(!s.trusts(Path::new("/home/me")));
+        assert!(!s.trusts(Path::new("/home/me/other")));
+    }
+
+    #[test]
+    fn trust_survives_saving_and_loading() {
+        let mut s = Settings::default();
+        s.trust(Path::new("/home/me/project"));
+
+        let back = Settings::parse(&s.serialize());
+
+        assert!(back.trusts(Path::new("/home/me/project")));
+        assert!(!back.trusts(Path::new("/home/me/other")));
+    }
+
+    #[test]
+    fn a_folder_reached_by_another_route_is_the_same_folder() {
+        let dir = std::env::temp_dir();
+        let name = dir.file_name().expect("the temp folder has a name");
+        let roundabout = dir.join("..").join(name);
+        let mut s = Settings::default();
+
+        s.trust(&dir);
+
+        assert!(s.trusts(&roundabout));
     }
 }
