@@ -19,6 +19,12 @@ use crate::theme::Theme;
 pub const BAR_H: f32 = 36.0;
 /// Outer margin between floating glass and the window edge.
 pub const EDGE: f32 = 8.0;
+/// Height of the strip at the top of the window that holds the window buttons,
+/// the icon and the title. Only macOS has one: its title bar is made
+/// see-through and the app draws the contents (see `App::title_bar`). 32 pt is
+/// the height of that bar, so the contents sit level with the buttons.
+/// Elsewhere the system draws the whole title bar and the strip is empty.
+pub const TITLE_H: f32 = if cfg!(target_os = "macos") { 32.0 } else { 0.0 };
 
 #[derive(Clone, Copy)]
 pub enum Material {
@@ -622,11 +628,11 @@ pub fn sheet<R>(
 
     let size = vec2(
         size.x.min(screen.width() - 32.0),
-        size.y.min(screen.height() - top - 24.0),
+        size.y.min(screen.height() - TITLE_H - top - 24.0),
     );
     let pos = pos2(
         screen.center().x - size.x * 0.5,
-        screen.top() + top - (1.0 - p) * 14.0,
+        screen.top() + TITLE_H + top - (1.0 - p) * 14.0,
     );
     let rect = Rect::from_min_size(pos, size);
     let out = egui::Area::new(Id::unique((id, "sheet")))

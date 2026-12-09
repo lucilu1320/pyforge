@@ -8,6 +8,13 @@
 use super::*;
 
 const TOP_INSET: f32 = EDGE + BAR_H + 10.0;
+/// Where the icon starts in the title bar: clear of the window buttons, where
+/// the system would put the first letter of the title.
+const TITLE_LEFT: f32 = 82.0;
+/// Side of the icon's tile in the title bar.
+const TITLE_ICON: f32 = 16.0;
+/// Side of the icon's tile on the start screen.
+const WELCOME_ICON: f32 = 40.0;
 const FIND_QUERY: &str = "find.query";
 const FIND_REPLACE: &str = "find.replace";
 const STDIN: &str = "out.stdin";
@@ -195,7 +202,14 @@ impl eframe::App for App {
 impl App {
     fn compose(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let full = ui.max_rect();
+        let window = ui.max_rect();
+        // Everything is laid out below the title strip, which is empty
+        // (zero height) on systems that draw their own title bar.
+        let full = Rect::from_min_max(pos2(window.left(), window.top() + TITLE_H), window.max);
+        if TITLE_H > 0.0 {
+            let strip = Rect::from_min_max(window.min, pos2(window.right(), full.top()));
+            self.title_bar(ui, strip);
+        }
         let sw = self.settings.sidebar_w;
 
         let side = motion::spring(
@@ -1241,6 +1255,44 @@ impl App {
         }
     }
 
+    // ----------------------------------------------------------- title bar ----
+
+    /// The title bar's contents on macOS: the icon and the window title, level
+    /// with the system's window buttons. The system's own bar is see-through
+    /// and still lies over this strip.
+    fn title_bar(&self, ui: &Ui, bar: Rect) {
+        let t = self.env.theme;
+        let ctx = ui.ctx();
+        let focused = ctx.input(|i| i.focused);
+        let p = ui.painter().with_clip_rect(bar);
+        let tile = Rect::from_min_size(
+            pos2(bar.left() + TITLE_LEFT, bar.center().y - TITLE_ICON * 0.5),
+            vec2(TITLE_ICON, TITLE_ICON),
+        );
+        // Like the system's title, both fade while another window is in front.
+        self.logo.paint(&p, tile, if focused { 1.0 } else { 0.5 });
+        let text_left = tile.right() + 7.0;
+        widgets::label(
+            &p,
+            pos2(text_left, bar.center().y),
+            &self.title,
+            fonts::strong(13.0),
+            if focused { t.label } else { t.label3 },
+            bar.right() - EDGE - text_left,
+        );
+
+        // The system's bar takes a drag or a double-click here before the app
+        // sees it. Should one arrive anyway, do what the system would have.
+        let resp = ui.interact(bar, Id::unique("titlebar"), Sense::click_and_drag());
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        if resp.double_clicked() {
+            let zoomed = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!zoomed));
+        }
+    }
+
     // ------------------------------------------------------------- welcome ----
 
     fn welcome(&mut self, ui: &mut Ui, rect: Rect) {
@@ -1267,10 +1319,14 @@ impl App {
         let left = rect.center().x - w * 0.5;
         let mut y = (rect.center().y - h * 0.5).max(rect.top() + TOP_INSET + 20.0);
 
+        // The icon's tile starts where the labels below it start. With 18 pt
+        // of air under it the header is as tall as the bare name used to be.
+        let tile = Rect::from_min_size(pos2(left + 10.0, y), vec2(WELCOME_ICON, WELCOME_ICON));
+        self.logo.paint(&p, tile, 1.0);
         widgets::text(
             &p,
-            pos2(left + 10.0, y),
-            Align2::LEFT_TOP,
+            pos2(tile.right() + 12.0, tile.center().y),
+            Align2::LEFT_CENTER,
             APP_NAME,
             fonts::strong(28.0),
             t.label,

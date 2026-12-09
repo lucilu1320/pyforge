@@ -2,14 +2,20 @@
   <img src="assets/icon-256.png" width="128" height="128" alt="PyForge icon">
 </p>
 
-# PyForge
+<h1 align="center">PyForge</h1>
 
-[![CI](https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml/badge.svg)](https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml)
+<p align="center">
+  A small Python IDE with a Liquid Glass interface, written in Rust.
+</p>
 
-PyForge is a small Python IDE written in Rust. It has an editor, a file tree, a
-Run button and an output pane, in one window and one binary. The interface
-follows Apple's Liquid Glass guidance: the toolbar, sidebar and sheets are drawn
-as refracting glass above the code, and the code itself stays plain.
+<p align="center">
+  <a href="https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml"><img src="https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+PyForge has an editor, a file tree, a Run button and an output pane, in one
+window and one binary. The interface follows Apple's Liquid Glass guidance: the
+toolbar, sidebar and sheets are drawn as refracting glass above the code, and
+the code itself stays plain.
 
 ![PyForge in dark appearance](docs/dark.png)
 

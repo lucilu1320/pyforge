@@ -1,4 +1,8 @@
-# Design notes
+<p align="center">
+  <img src="../assets/icon-256.png" width="64" height="64" alt="PyForge icon">
+</p>
+
+<h1 align="center">Design notes</h1>
 
 How PyForge is put together, and why. Read this before changing anything in
 `src/glass.rs`, `src/widgets.rs` or `src/editor.rs`.
@@ -161,6 +165,22 @@ it. The output pane keeps the most recent 8,000 lines.
 
 Stop kills the process. Closing the window does the same.
 
+## Title bar
+
+On macOS the system's title bar is made see-through and its text is hidden.
+PyForge draws the icon and the window title in a strip of its own in the same
+place, beside the window buttons, which stay the system's. The system's bar
+still lies over the strip and moves the window. Everything else is laid out
+below it.
+
+The strip is as tall as the system's bar, so the icon and title sit level with
+the buttons. egui does not report that height, so it is a fixed 32 pt
+(`TITLE_H` in `src/widgets.rs`), measured on macOS 27. Where the system's bar
+is shorter, the icon and title sit a point or two low.
+
+Windows and Linux draw their own title bar, which already carries the icon, so
+the strip has no height there.
+
 ## Source map
 
 | File | What it holds |
@@ -173,6 +193,7 @@ Stop kills the process. Closing the window does the same.
 | `src/lexer.rs` | Python tokenizer, with tests |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
 | `src/glass.rs` | The glass renderer |
+| `src/logo.rs` | The icon as drawn inside the window |
 | `src/widgets.rs` | Materials, buttons, fields, rows, sheets, popovers |
 | `src/overlays.rs` | Menus, command palette, file, confirm and prompt sheets |
 | `src/explorer.rs` | Project tree |

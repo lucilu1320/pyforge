@@ -13,6 +13,7 @@ use crate::editor::{self, Buffer, Find};
 use crate::explorer::{self, Explorer};
 use crate::fonts;
 use crate::glass::Glass;
+use crate::logo::Logo;
 use crate::motion;
 use crate::overlays::{
     Confirm, Entry, FileDialog, FileMode, Menu, Outcome, Overlay, Palette, PaletteItem, Prompt,
@@ -21,7 +22,7 @@ use crate::overlays::{
 use crate::runner::{self, Runner, Stream};
 use crate::settings::Settings;
 use crate::theme::Theme;
-use crate::widgets::{self, BAR_H, Btn, EDGE, Env, Material, icon};
+use crate::widgets::{self, BAR_H, Btn, EDGE, Env, Material, TITLE_H, icon};
 
 mod view;
 
@@ -108,6 +109,7 @@ type Search = (runner::Found, Option<PathBuf>);
 
 pub struct App {
     env: Env,
+    logo: Logo,
     settings: Settings,
     tabs: Vec<Buffer>,
     active: usize,
@@ -200,7 +202,11 @@ fn parse_trace(line: &str) -> Option<(PathBuf, usize)> {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        open: Option<PathBuf>,
+        icon: &egui::IconData,
+    ) -> Self {
         let settings = Settings::load();
         fonts::install(&cc.egui_ctx);
         let theme = Theme::of(settings.mode);
@@ -215,6 +221,7 @@ impl App {
 
         let mut app = Self {
             env,
+            logo: Logo::new(&cc.egui_ctx, icon),
             tabs: Vec::new(),
             active: 0,
             serial: 0,

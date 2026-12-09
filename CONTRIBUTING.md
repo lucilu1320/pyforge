@@ -1,4 +1,8 @@
-# Contributing
+<p align="center">
+  <img src="assets/icon-256.png" width="64" height="64" alt="PyForge icon">
+</p>
+
+<h1 align="center">Contributing</h1>
 
 Thanks for looking. This file covers setting up, what to check before you open
 a pull request, and how to report a bug.
@@ -61,7 +65,9 @@ to break:
   minus the padding, and say so in a comment.
 
 To change the icon, edit `scripts/icon.py` and run it. It needs `rsvg-convert`
-and Pillow, and rewrites everything in `assets/`.
+and Pillow, and rewrites everything in `assets/`. PyForge also draws the icon
+inside its window, and `src/logo.rs` records how much empty margin the image
+has. `cargo test` fails if a redrawn icon no longer matches it.
 
 ## Reporting a bug
 
