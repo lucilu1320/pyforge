@@ -1,0 +1,68 @@
+#!/bin/sh
+# Builds PyForge.app, a macOS application you can double-click.
+#
+#     ./scripts/bundle-macos.sh             build target/PyForge.app
+#     ./scripts/bundle-macos.sh --install   also copy it to /Applications
+#
+# Run it on a Mac, from anywhere inside the repository.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+app="target/PyForge.app"
+
+cargo build --release
+
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp target/release/pyforge "$app/Contents/MacOS/pyforge"
+cp assets/icon.icns "$app/Contents/Resources/icon.icns"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>PyForge</string>
+    <key>CFBundleDisplayName</key>
+    <string>PyForge</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.lucilu1320.pyforge</string>
+    <key>CFBundleExecutable</key>
+    <string>pyforge</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$version</string>
+    <key>CFBundleVersion</key>
+    <string>$version</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+
+# An ad-hoc signature lets macOS treat the bundle as one unit. It is not a
+# Developer ID signature, so the app is meant for the Mac that built it.
+if command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$app"
+fi
+
+if [ "${1:-}" = "--install" ]; then
+    rm -rf /Applications/PyForge.app
+    cp -R "$app" /Applications/
+    echo "Installed /Applications/PyForge.app"
+else
+    echo "Built $app"
+    echo "Open it with:  open $app"
+fi

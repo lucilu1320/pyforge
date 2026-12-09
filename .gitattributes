@@ -1,0 +1,4 @@
+# Check text files out with LF on every system, so the sources and the
+# strings inside them are byte-identical on Windows.
+* text=auto eol=lf
+*.png binary

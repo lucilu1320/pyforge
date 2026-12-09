@@ -1,0 +1,1040 @@
+//! Application shell: state, commands, and the layout that composes the
+//! content layer (editor, output) with the glass control layer above it.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align, Align2, Context, CornerRadius, Id, Key, KeyboardShortcut, Layout, Modifiers, Pos2, Rect,
+    Sense, Stroke, Ui, Vec2, ViewportCommand, pos2, vec2,
+};
+
+use crate::editor::{self, Buffer, Find};
+use crate::explorer::{self, Explorer};
+use crate::fonts;
+use crate::glass::Glass;
+use crate::motion;
+use crate::overlays::{
+    Confirm, Entry, FileDialog, FileMode, Menu, Outcome, Overlay, Palette, PaletteItem, Prompt,
+    Purpose,
+};
+use crate::runner::{self, Runner, Stream};
+use crate::settings::Settings;
+use crate::theme::Theme;
+use crate::widgets::{self, BAR_H, Btn, EDGE, Env, Material, icon};
+
+mod view;
+
+pub const APP_NAME: &str = "PyForge";
+
+#[derive(Clone)]
+pub enum Action {
+    NewFile,
+    OpenFileDialog,
+    OpenFolderDialog,
+    OpenPath(PathBuf),
+    OpenFolder(PathBuf),
+    Save,
+    SaveAs,
+    SaveAsPath(PathBuf),
+    SaveAsForce(PathBuf),
+    SaveAll,
+    CloseActive,
+    CloseTab(Id),
+    ForceClose(Id),
+    SelectTab(usize),
+    NextTab,
+    PrevTab,
+    Run,
+    Stop,
+    RunArgsPrompt,
+    SetRunArgs(String),
+    ClearOutput,
+    CopyOutput,
+    ToggleSidebar,
+    ToggleOutput,
+    ToggleAppearance,
+    ToggleTransparency,
+    ToggleMotion,
+    Find,
+    Replace,
+    FindNext,
+    FindPrev,
+    GotoLinePrompt,
+    GotoLine(usize),
+    Commands,
+    QuickOpen,
+    MoreMenu(Pos2),
+    ContextMenu {
+        pos: Pos2,
+        path: PathBuf,
+        is_dir: bool,
+    },
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    PickInterpreter,
+    SetInterpreter(PathBuf),
+    NewFilePrompt(PathBuf),
+    NewFolderPrompt(PathBuf),
+    CreateFile(PathBuf),
+    CreateFolder(PathBuf),
+    RenamePrompt(PathBuf),
+    Rename(PathBuf, String),
+    DeletePrompt(PathBuf),
+    Delete(PathBuf),
+    CopyPath(PathBuf),
+    RefreshTree,
+    Jump(PathBuf, usize),
+    Quit,
+    ForceQuit,
+}
+
+struct Toast {
+    text: String,
+    born: Instant,
+    error: bool,
+}
+
+pub struct App {
+    env: Env,
+    settings: Settings,
+    tabs: Vec<Buffer>,
+    active: usize,
+    serial: u64,
+    explorer: Explorer,
+    runner: Runner,
+    run_args: String,
+    output_open: bool,
+    output_h: f32,
+    find: Find,
+    overlay: Overlay,
+    python: Option<PathBuf>,
+    python_version: String,
+    python_rx: Option<std::sync::mpsc::Receiver<(Option<PathBuf>, String)>>,
+    ctx: Context,
+    toast: Option<Toast>,
+    queue: Vec<Action>,
+    after_save: Vec<Action>,
+    quitting: bool,
+    was_focused: bool,
+    title: String,
+}
+
+fn sc(mods: Modifiers, key: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(mods, key)
+}
+fn cmd() -> Modifiers {
+    Modifiers::COMMAND
+}
+fn cmd_shift() -> Modifiers {
+    Modifiers::COMMAND | Modifiers::SHIFT
+}
+fn cmd_alt() -> Modifiers {
+    Modifiers::COMMAND | Modifiers::ALT
+}
+
+/// Every command that has a key. Order matters: egui matches shortcuts
+/// loosely on Shift/Alt, so the more specific chord must come first.
+fn shortcuts() -> Vec<(KeyboardShortcut, Action)> {
+    vec![
+        (sc(cmd_shift(), Key::P), Action::Commands),
+        (sc(cmd(), Key::P), Action::QuickOpen),
+        (sc(cmd_shift(), Key::S), Action::SaveAs),
+        (sc(cmd(), Key::S), Action::Save),
+        (sc(cmd_shift(), Key::O), Action::OpenFolderDialog),
+        (sc(cmd(), Key::O), Action::OpenFileDialog),
+        (sc(cmd(), Key::N), Action::NewFile),
+        (sc(cmd(), Key::W), Action::CloseActive),
+        (sc(cmd_alt(), Key::F), Action::Replace),
+        (sc(cmd(), Key::F), Action::Find),
+        (sc(cmd_shift(), Key::G), Action::FindPrev),
+        (sc(cmd(), Key::G), Action::FindNext),
+        (sc(cmd(), Key::L), Action::GotoLinePrompt),
+        (sc(Modifiers::SHIFT, Key::F5), Action::Stop),
+        (sc(Modifiers::NONE, Key::F5), Action::Run),
+        (sc(cmd(), Key::R), Action::Run),
+        (sc(cmd(), Key::Period), Action::Stop),
+        (sc(cmd(), Key::B), Action::ToggleSidebar),
+        (sc(cmd(), Key::J), Action::ToggleOutput),
+        (sc(cmd(), Key::Plus), Action::ZoomIn),
+        (sc(cmd(), Key::Equals), Action::ZoomIn),
+        (sc(cmd(), Key::Minus), Action::ZoomOut),
+        (sc(cmd(), Key::Num0), Action::ZoomReset),
+        (
+            sc(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab),
+            Action::PrevTab,
+        ),
+        (sc(Modifiers::CTRL, Key::Tab), Action::NextTab),
+    ]
+}
+
+fn parse_trace(line: &str) -> Option<(PathBuf, usize)> {
+    let rest = line.trim_start().strip_prefix("File \"")?;
+    let end = rest.find('"')?;
+    let num: String = rest[end + 1..]
+        .strip_prefix(", line ")?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let path = PathBuf::from(&rest[..end]);
+    if path.is_file() {
+        Some((path, num.parse().ok()?))
+    } else {
+        None
+    }
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
+        let settings = Settings::load();
+        fonts::install(&cc.egui_ctx);
+        let theme = Theme::of(settings.mode);
+        theme.apply(&cc.egui_ctx);
+        motion::set_reduced(&cc.egui_ctx, settings.reduce_motion);
+
+        let env = Env {
+            theme,
+            glass: Glass::new(cc.gl.as_ref()),
+            reduce_transparency: settings.reduce_transparency,
+        };
+
+        let mut app = Self {
+            env,
+            tabs: Vec::new(),
+            active: 0,
+            serial: 0,
+            explorer: Explorer::default(),
+            runner: Runner::default(),
+            run_args: String::new(),
+            output_open: false,
+            output_h: settings.output_h,
+            find: Find::default(),
+            overlay: Overlay::None,
+            python: settings.python.clone(),
+            python_version: String::new(),
+            python_rx: None,
+            ctx: cc.egui_ctx.clone(),
+            toast: None,
+            queue: Vec::new(),
+            after_save: Vec::new(),
+            quitting: false,
+            was_focused: true,
+            title: String::new(),
+            settings,
+        };
+
+        // Restore the last session, then apply anything given on the command line.
+        if let Some(p) = app.settings.project.clone().filter(|p| p.is_dir()) {
+            app.explorer.set_root(Some(p));
+        }
+        for f in app.settings.open_files.clone() {
+            if f.is_file() {
+                app.open_path(&f, false);
+            }
+        }
+        app.active = app.settings.active.min(app.tabs.len().saturating_sub(1));
+        match open {
+            Some(p) if p.is_dir() => app.queue.push(Action::OpenFolder(p)),
+            Some(p) if p.is_file() => app.queue.push(Action::OpenPath(p)),
+            Some(p) => {
+                // A path that does not exist yet: start a file with that name.
+                app.new_file();
+                if let Some(b) = app.tabs.last_mut() {
+                    b.set_path(p);
+                    b.dirty = true;
+                }
+            }
+            None => {}
+        }
+        app.resolve_python();
+        app
+    }
+
+    // ------------------------------------------------------------ state ----
+
+    fn project(&self) -> Option<&Path> {
+        self.explorer.root.as_deref()
+    }
+
+    fn active_buf(&mut self) -> Option<&mut Buffer> {
+        self.tabs.get_mut(self.active)
+    }
+
+    fn tab_index(&self, id: Id) -> Option<usize> {
+        self.tabs.iter().position(|b| b.id == id)
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.serial += 1;
+        self.serial
+    }
+
+    fn toast(&mut self, text: impl Into<String>, error: bool) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            born: Instant::now(),
+            error,
+        });
+    }
+
+    /// Finds the interpreter off the UI thread: probing PATH spawns processes,
+    /// which must never cost a frame.
+    fn resolve_python(&mut self) {
+        let preferred = self.settings.python.clone();
+        let project = self.project().map(|p| p.to_path_buf());
+        let ctx = self.ctx.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let found = preferred
+                .filter(|p| p.components().count() == 1 || p.is_file())
+                .or_else(|| runner::discover(project.as_deref()));
+            let version = found
+                .as_ref()
+                .map(|p| runner::version_of(p))
+                .unwrap_or_default();
+            let _ = tx.send((found, version));
+            ctx.request_repaint();
+        });
+        self.python_rx = Some(rx);
+    }
+
+    fn start_dir(&self) -> PathBuf {
+        self.tabs
+            .get(self.active)
+            .and_then(|b| b.path.as_ref())
+            .and_then(|p| p.parent())
+            .map(|p| p.to_path_buf())
+            .or_else(|| self.project().map(|p| p.to_path_buf()))
+            .unwrap_or_else(crate::settings::home_dir)
+    }
+
+    fn new_file(&mut self) {
+        let n = self.tabs.iter().filter(|b| b.path.is_none()).count() + 1;
+        let serial = self.next_serial();
+        self.tabs.push(Buffer::untitled(serial, n));
+        self.active = self.tabs.len() - 1;
+    }
+
+    fn open_path(&mut self, path: &Path, announce: bool) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|b| b.path.as_deref() == Some(path))
+        {
+            self.active = i;
+            self.tabs[i].want_focus = true;
+            return;
+        }
+        let serial = self.next_serial();
+        match Buffer::open(serial, path) {
+            Ok(b) => {
+                // Replace a pristine "Untitled" tab instead of piling up tabs.
+                if let Some(cur) = self.tabs.get(self.active)
+                    && cur.path.is_none()
+                    && !cur.dirty
+                    && cur.text.is_empty()
+                {
+                    self.tabs.remove(self.active);
+                }
+                self.tabs.push(b);
+                self.active = self.tabs.len() - 1;
+                if announce {
+                    self.persist();
+                }
+            }
+            Err(e) => {
+                if announce {
+                    let name = path
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    self.toast(format!("Couldn’t open {name}: {e}"), true);
+                }
+            }
+        }
+    }
+
+    fn close_index(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(i);
+        if self.active > i || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        if let Some(b) = self.active_buf() {
+            b.want_focus = true;
+        }
+        self.persist();
+    }
+
+    fn save_index(&mut self, i: usize) -> bool {
+        let Some(b) = self.tabs.get_mut(i) else {
+            return false;
+        };
+        match b.save() {
+            Ok(()) => true,
+            Err(e) => {
+                let name = b.title.clone();
+                self.toast(format!("Couldn’t save {name}: {e}"), true);
+                false
+            }
+        }
+    }
+
+    fn persist(&mut self) {
+        self.settings.project = self.explorer.root.clone();
+        self.settings.open_files = self.tabs.iter().filter_map(|b| b.path.clone()).collect();
+        self.settings.active = self.active;
+        self.settings.output_h = self.output_h;
+        self.settings.save();
+    }
+
+    // ---------------------------------------------------------- commands ----
+
+    fn shortcut_text(&self, ctx: &Context, action: &Action) -> String {
+        let want = std::mem::discriminant(action);
+        shortcuts()
+            .into_iter()
+            .find(|(_, a)| std::mem::discriminant(a) == want)
+            .map(|(s, _)| ctx.format_shortcut(&s))
+            .unwrap_or_default()
+    }
+
+    fn command_items(&self, ctx: &Context) -> Vec<PaletteItem> {
+        let mut v: Vec<(&str, Action)> = vec![
+            ("New File", Action::NewFile),
+            ("Open File…", Action::OpenFileDialog),
+            ("Open Folder…", Action::OpenFolderDialog),
+            ("Go to File…", Action::QuickOpen),
+            ("Save", Action::Save),
+            ("Save As…", Action::SaveAs),
+            ("Save All", Action::SaveAll),
+            ("Close Tab", Action::CloseActive),
+            ("Run", Action::Run),
+            ("Stop", Action::Stop),
+            ("Run Arguments…", Action::RunArgsPrompt),
+            ("Find…", Action::Find),
+            ("Find and Replace…", Action::Replace),
+            ("Go to Line…", Action::GotoLinePrompt),
+            ("Toggle Sidebar", Action::ToggleSidebar),
+            ("Toggle Output", Action::ToggleOutput),
+            ("Clear Output", Action::ClearOutput),
+            ("Copy Output", Action::CopyOutput),
+            ("Switch Appearance", Action::ToggleAppearance),
+            ("Reduce Transparency", Action::ToggleTransparency),
+            ("Reduce Motion", Action::ToggleMotion),
+            ("Increase Text Size", Action::ZoomIn),
+            ("Decrease Text Size", Action::ZoomOut),
+            ("Reset Text Size", Action::ZoomReset),
+            ("Choose Python Interpreter…", Action::PickInterpreter),
+            ("Refresh File Tree", Action::RefreshTree),
+        ];
+        v.retain(|(_, a)| !matches!(a, Action::Stop) || self.runner.running);
+        v.into_iter()
+            .map(|(title, action)| PaletteItem {
+                title: title.to_string(),
+                detail: self.shortcut_text(ctx, &action),
+                action,
+            })
+            .collect()
+    }
+
+    fn more_menu(&self, ctx: &Context, anchor: Pos2) -> Menu {
+        let k = |a: &Action| self.shortcut_text(ctx, a);
+        let item = |label: &str, a: Action| Entry::item(label, k(&a), a);
+        let entries = vec![
+            item("New File", Action::NewFile),
+            item("Open File…", Action::OpenFileDialog),
+            item("Open Folder…", Action::OpenFolderDialog),
+            Entry::Separator,
+            item("Save", Action::Save),
+            item("Save As…", Action::SaveAs),
+            item("Close Tab", Action::CloseActive),
+            Entry::Separator,
+            item("Find…", Action::Find),
+            item("Go to Line…", Action::GotoLinePrompt),
+            item("Go to File…", Action::QuickOpen),
+            Entry::Separator,
+            item("Show Output", Action::ToggleOutput),
+            item("Run Arguments…", Action::RunArgsPrompt),
+            item("Python Interpreter…", Action::PickInterpreter),
+            Entry::Separator,
+            Entry::check(
+                "Dark Appearance",
+                self.env.theme.dark(),
+                Action::ToggleAppearance,
+            ),
+            Entry::check(
+                "Reduce Transparency",
+                self.settings.reduce_transparency,
+                Action::ToggleTransparency,
+            ),
+            Entry::check(
+                "Reduce Motion",
+                self.settings.reduce_motion,
+                Action::ToggleMotion,
+            ),
+        ];
+        let serial = self.serial;
+        Menu::new(format!("more-{serial}"), anchor, true, entries)
+    }
+
+    fn perform(&mut self, ctx: &Context, action: Action) {
+        match action {
+            Action::NewFile => self.new_file(),
+            Action::OpenFileDialog => {
+                let s = self.next_serial();
+                self.overlay = Overlay::Files(FileDialog::new(
+                    FileMode::OpenFile,
+                    &self.start_dir(),
+                    "",
+                    s,
+                ));
+            }
+            Action::OpenFolderDialog => {
+                let s = self.next_serial();
+                let start = self
+                    .project()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(crate::settings::home_dir);
+                let start = start.parent().map(|p| p.to_path_buf()).unwrap_or(start);
+                self.overlay = Overlay::Files(FileDialog::new(FileMode::OpenFolder, &start, "", s));
+            }
+            Action::OpenPath(p) => self.open_path(&p, true),
+            Action::OpenFolder(p) => {
+                self.explorer.set_root(Some(p.clone()));
+                self.settings.remember_project(&p);
+                self.settings.sidebar = true;
+                self.resolve_python();
+                self.persist();
+            }
+            Action::Save => {
+                let i = self.active;
+                match self.tabs.get(i).map(|b| b.path.is_some()) {
+                    Some(true) => {
+                        if self.save_index(i) {
+                            self.explorer.refresh();
+                            let next = std::mem::take(&mut self.after_save);
+                            self.queue.extend(next);
+                        } else {
+                            self.after_save.clear();
+                        }
+                    }
+                    Some(false) => self.perform(ctx, Action::SaveAs),
+                    None => {}
+                }
+            }
+            Action::SaveAs => {
+                if let Some(b) = self.tabs.get(self.active) {
+                    let name = if b.path.is_some() {
+                        b.title.clone()
+                    } else {
+                        "untitled.py".to_string()
+                    };
+                    let s = self.next_serial();
+                    self.overlay = Overlay::Files(FileDialog::new(
+                        FileMode::SaveAs,
+                        &self.start_dir(),
+                        &name,
+                        s,
+                    ));
+                }
+            }
+            Action::SaveAsPath(p) => {
+                let same = self.tabs.get(self.active).and_then(|b| b.path.as_ref()) == Some(&p);
+                if p.exists() && !same {
+                    let name = p
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let s = self.next_serial();
+                    self.overlay = Overlay::Confirm(Confirm::new(
+                        &format!("Replace “{name}”?"),
+                        "A file with this name already exists in this folder. Replacing it overwrites its contents.",
+                        vec![
+                            ("Cancel".into(), Btn::Glass, vec![]),
+                            (
+                                "Replace".into(),
+                                Btn::Destructive,
+                                vec![Action::SaveAsForce(p)],
+                            ),
+                        ],
+                        s,
+                    ));
+                } else {
+                    self.perform(ctx, Action::SaveAsForce(p));
+                }
+            }
+            Action::SaveAsForce(p) => {
+                let i = self.active;
+                if let Some(b) = self.tabs.get_mut(i) {
+                    b.set_path(p);
+                    if self.save_index(i) {
+                        self.explorer.refresh();
+                        self.persist();
+                        let next = std::mem::take(&mut self.after_save);
+                        self.queue.extend(next);
+                    } else {
+                        self.after_save.clear();
+                    }
+                }
+            }
+            Action::SaveAll => {
+                for i in 0..self.tabs.len() {
+                    if self.tabs[i].dirty && self.tabs[i].path.is_some() {
+                        self.save_index(i);
+                    }
+                }
+                self.explorer.refresh();
+            }
+            Action::CloseActive => {
+                if let Some(id) = self.tabs.get(self.active).map(|b| b.id) {
+                    self.perform(ctx, Action::CloseTab(id));
+                }
+            }
+            Action::CloseTab(id) => {
+                let Some(i) = self.tab_index(id) else { return };
+                if self.tabs[i].dirty {
+                    self.active = i;
+                    let name = self.tabs[i].title.clone();
+                    let s = self.next_serial();
+                    self.after_save = vec![Action::ForceClose(id)];
+                    self.overlay = Overlay::Confirm(Confirm::new(
+                        &format!("Save changes to “{name}”?"),
+                        "Your changes will be lost if you don’t save them.",
+                        vec![
+                            (
+                                "Don’t Save".into(),
+                                Btn::Destructive,
+                                vec![Action::ForceClose(id)],
+                            ),
+                            ("Cancel".into(), Btn::Glass, vec![]),
+                            ("Save".into(), Btn::Prominent, vec![Action::Save]),
+                        ],
+                        s,
+                    ));
+                } else {
+                    self.close_index(i);
+                }
+            }
+            Action::ForceClose(id) => {
+                self.after_save.clear();
+                if let Some(i) = self.tab_index(id) {
+                    self.close_index(i);
+                }
+            }
+            Action::SelectTab(i) => {
+                if i < self.tabs.len() {
+                    self.active = i;
+                    self.tabs[i].want_focus = true;
+                }
+            }
+            Action::NextTab | Action::PrevTab => {
+                let n = self.tabs.len();
+                if n > 0 {
+                    self.active = if matches!(action, Action::NextTab) {
+                        (self.active + 1) % n
+                    } else {
+                        (self.active + n - 1) % n
+                    };
+                    self.tabs[self.active].want_focus = true;
+                }
+            }
+            Action::Run => {
+                let i = self.active;
+                let Some(b) = self.tabs.get(i) else { return };
+                if b.path.is_none() {
+                    self.after_save = vec![Action::Run];
+                    self.perform(ctx, Action::SaveAs);
+                    return;
+                }
+                if b.dirty && !self.save_index(i) {
+                    return;
+                }
+                let script = self.tabs[i].path.clone().unwrap();
+                self.output_open = true;
+                if let Some(rx) = self.python_rx.take() {
+                    // Still probing: this is the one place worth waiting for it.
+                    if let Ok((path, version)) = rx.recv_timeout(Duration::from_secs(5)) {
+                        self.python = path;
+                        self.python_version = version;
+                    }
+                }
+                match self.python.clone() {
+                    Some(py) => {
+                        let args = self.run_args.clone();
+                        self.runner.start(&py, &script, &args);
+                    }
+                    None => {
+                        self.runner.clear();
+                        self.runner.lines.push(runner::OutLine {
+                            stream: Stream::Err,
+                            text: "No Python interpreter was found. Choose one from the menu (Python Interpreter…).".into(),
+                            done: true,
+                            echo: None,
+                        });
+                    }
+                }
+            }
+            Action::Stop => {
+                if self.runner.running {
+                    self.runner.stop();
+                }
+            }
+            Action::RunArgsPrompt => {
+                let s = self.next_serial();
+                self.overlay = Overlay::Prompt(Prompt::new(
+                    "Run Arguments",
+                    "Passed to your script on every run, separated by spaces.",
+                    &self.run_args.clone(),
+                    "Done",
+                    Purpose::RunArgs,
+                    s,
+                ));
+            }
+            Action::SetRunArgs(a) => self.run_args = a,
+            Action::ClearOutput => self.runner.clear(),
+            Action::CopyOutput => {
+                let all: Vec<&str> = self.runner.lines.iter().map(|l| l.text.as_str()).collect();
+                ctx.copy_text(all.join("\n"));
+                self.toast("Output copied", false);
+            }
+            Action::ToggleSidebar => self.settings.sidebar = !self.settings.sidebar,
+            Action::ToggleOutput => self.output_open = !self.output_open,
+            Action::ToggleAppearance => {
+                self.settings.mode = self.settings.mode.flip();
+                self.env.theme = Theme::of(self.settings.mode);
+                self.env.theme.apply(ctx);
+                self.persist();
+            }
+            Action::ToggleTransparency => {
+                self.settings.reduce_transparency = !self.settings.reduce_transparency;
+                self.env.reduce_transparency = self.settings.reduce_transparency;
+                self.persist();
+            }
+            Action::ToggleMotion => {
+                self.settings.reduce_motion = !self.settings.reduce_motion;
+                motion::set_reduced(ctx, self.settings.reduce_motion);
+                self.persist();
+            }
+            Action::Find | Action::Replace => {
+                if self.tabs.is_empty() {
+                    return;
+                }
+                let sel = self.tabs.get(self.active).and_then(|b| b.selected_text());
+                let was_open = self.find.open;
+                self.find.open = true;
+                if matches!(action, Action::Replace) {
+                    self.find.with_replace = true;
+                } else if !was_open {
+                    self.find.with_replace = false;
+                }
+                if let Some(s) = sel {
+                    self.find.query = s;
+                }
+                self.find.focus = true;
+            }
+            Action::FindNext | Action::FindPrev => {
+                let forward = matches!(action, Action::FindNext);
+                if !self.find.open {
+                    self.perform(ctx, Action::Find);
+                }
+                if let Some(b) = self.tabs.get_mut(self.active) {
+                    self.find.sync(b);
+                    self.find.step(b, forward);
+                }
+            }
+            Action::GotoLinePrompt => {
+                if let Some(b) = self.tabs.get(self.active) {
+                    let line = b.line.to_string();
+                    let total = b.hl.line_count();
+                    let s = self.next_serial();
+                    self.overlay = Overlay::Prompt(Prompt::new(
+                        "Go to Line",
+                        &format!("Enter a line number from 1 to {total}."),
+                        &line,
+                        "Go",
+                        Purpose::GotoLine,
+                        s,
+                    ));
+                }
+            }
+            Action::GotoLine(n) => {
+                if let Some(b) = self.active_buf() {
+                    b.goto_line(n);
+                }
+            }
+            Action::Commands => {
+                let items = self.command_items(ctx);
+                let s = self.next_serial();
+                self.overlay = Overlay::Palette(Palette::new("Search commands", items, s));
+            }
+            Action::QuickOpen => {
+                let Some(root) = self.project().map(|p| p.to_path_buf()) else {
+                    self.perform(ctx, Action::OpenFileDialog);
+                    return;
+                };
+                let items = explorer::walk_files(&root, 6000)
+                    .into_iter()
+                    .map(|p| {
+                        let rel = p.strip_prefix(&root).unwrap_or(&p);
+                        PaletteItem {
+                            title: p
+                                .file_name()
+                                .map(|s| s.to_string_lossy().to_string())
+                                .unwrap_or_default(),
+                            detail: rel
+                                .parent()
+                                .map(|d| d.display().to_string())
+                                .unwrap_or_default(),
+                            action: Action::OpenPath(p.clone()),
+                        }
+                    })
+                    .collect();
+                let s = self.next_serial();
+                self.overlay = Overlay::Palette(Palette::new("Go to file", items, s));
+            }
+            Action::MoreMenu(anchor) => {
+                self.serial += 1;
+                self.overlay = Overlay::Menu(self.more_menu(ctx, anchor));
+            }
+            Action::ContextMenu { pos, path, is_dir } => {
+                let dir = if is_dir {
+                    path.clone()
+                } else {
+                    path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+                };
+                let is_root = self.project() == Some(path.as_path());
+                let mut entries = vec![
+                    Entry::item("New File…", "", Action::NewFilePrompt(dir.clone())),
+                    Entry::item("New Folder…", "", Action::NewFolderPrompt(dir)),
+                ];
+                if !is_root {
+                    entries.push(Entry::Separator);
+                    entries.push(Entry::item(
+                        "Rename…",
+                        "",
+                        Action::RenamePrompt(path.clone()),
+                    ));
+                    entries.push(Entry::destructive(
+                        "Delete",
+                        Action::DeletePrompt(path.clone()),
+                    ));
+                }
+                entries.push(Entry::Separator);
+                entries.push(Entry::item("Copy Path", "", Action::CopyPath(path)));
+                entries.push(Entry::item("Refresh", "", Action::RefreshTree));
+                let s = self.next_serial();
+                let mut menu = Menu::new(format!("ctx-{s}"), pos, false, entries);
+                menu.width = 200.0;
+                self.overlay = Overlay::Menu(menu);
+            }
+            Action::ZoomIn => self.settings.font_size = (self.settings.font_size + 1.0).min(28.0),
+            Action::ZoomOut => self.settings.font_size = (self.settings.font_size - 1.0).max(9.0),
+            Action::ZoomReset => self.settings.font_size = 13.5,
+            Action::PickInterpreter => {
+                let start = self
+                    .python
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .filter(|p| p.is_dir())
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| self.start_dir());
+                let s = self.next_serial();
+                self.overlay =
+                    Overlay::Files(FileDialog::new(FileMode::Interpreter, &start, "", s));
+            }
+            Action::SetInterpreter(p) => {
+                let version = runner::version_of(&p);
+                if version.to_lowercase().starts_with("python") {
+                    self.settings.python = Some(p.clone());
+                    self.python = Some(p);
+                    self.python_version = version;
+                    self.persist();
+                } else {
+                    self.toast("That file doesn’t look like a Python interpreter", true);
+                }
+            }
+            Action::NewFilePrompt(dir) => {
+                let s = self.next_serial();
+                self.overlay = Overlay::Prompt(Prompt::new(
+                    "New File",
+                    "",
+                    "",
+                    "Create",
+                    Purpose::NewFile(dir),
+                    s,
+                ));
+            }
+            Action::NewFolderPrompt(dir) => {
+                let s = self.next_serial();
+                self.overlay = Overlay::Prompt(Prompt::new(
+                    "New Folder",
+                    "",
+                    "",
+                    "Create",
+                    Purpose::NewFolder(dir),
+                    s,
+                ));
+            }
+            Action::CreateFile(p) => {
+                let p = if p.extension().is_none() {
+                    p.with_extension("py")
+                } else {
+                    p
+                };
+                if p.exists() {
+                    self.toast("A file with that name already exists", true);
+                } else if let Err(e) = std::fs::write(&p, "") {
+                    self.toast(format!("Couldn’t create file: {e}"), true);
+                } else {
+                    self.explorer.reveal(&p);
+                    self.open_path(&p, true);
+                }
+            }
+            Action::CreateFolder(p) => {
+                if let Err(e) = std::fs::create_dir(&p) {
+                    self.toast(format!("Couldn’t create folder: {e}"), true);
+                }
+                self.explorer.refresh();
+            }
+            Action::RenamePrompt(p) => {
+                let name = p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let s = self.next_serial();
+                self.overlay = Overlay::Prompt(Prompt::new(
+                    "Rename",
+                    "",
+                    &name,
+                    "Rename",
+                    Purpose::Rename(p),
+                    s,
+                ));
+            }
+            Action::Rename(from, name) => {
+                let to = from.with_file_name(&name);
+                if to.exists() {
+                    self.toast("That name is already taken", true);
+                } else if let Err(e) = std::fs::rename(&from, &to) {
+                    self.toast(format!("Couldn’t rename: {e}"), true);
+                } else {
+                    for b in self.tabs.iter_mut() {
+                        if let Some(bp) = b.path.clone() {
+                            if bp == from {
+                                b.set_path(to.clone());
+                            } else if let Ok(rest) = bp.strip_prefix(&from) {
+                                b.set_path(to.join(rest));
+                            }
+                        }
+                    }
+                    self.explorer.refresh();
+                    self.persist();
+                }
+            }
+            Action::DeletePrompt(p) => {
+                let name = p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let what = if p.is_dir() {
+                    "This folder and everything inside it"
+                } else {
+                    "This file"
+                };
+                let s = self.next_serial();
+                self.overlay = Overlay::Confirm(Confirm::new(
+                    &format!("Delete “{name}”?"),
+                    &format!("{what} will be deleted permanently. You can’t undo this."),
+                    vec![
+                        ("Cancel".into(), Btn::Glass, vec![]),
+                        ("Delete".into(), Btn::Destructive, vec![Action::Delete(p)]),
+                    ],
+                    s,
+                ));
+            }
+            Action::Delete(p) => {
+                let res = if p.is_dir() {
+                    std::fs::remove_dir_all(&p)
+                } else {
+                    std::fs::remove_file(&p)
+                };
+                match res {
+                    Ok(()) => {
+                        let gone: Vec<Id> = self
+                            .tabs
+                            .iter()
+                            .filter(|b| b.path.as_ref().is_some_and(|bp| bp.starts_with(&p)))
+                            .map(|b| b.id)
+                            .collect();
+                        for id in gone {
+                            if let Some(i) = self.tab_index(id) {
+                                self.close_index(i);
+                            }
+                        }
+                        self.explorer.refresh();
+                    }
+                    Err(e) => self.toast(format!("Couldn’t delete: {e}"), true),
+                }
+            }
+            Action::CopyPath(p) => {
+                ctx.copy_text(p.display().to_string());
+                self.toast("Path copied", false);
+            }
+            Action::RefreshTree => self.explorer.refresh(),
+            Action::Jump(p, line) => {
+                self.open_path(&p, true);
+                if let Some(b) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|b| b.path.as_deref() == Some(p.as_path()))
+                {
+                    b.goto_line(line);
+                }
+            }
+            Action::Quit => {
+                let dirty: Vec<String> = self
+                    .tabs
+                    .iter()
+                    .filter(|b| b.dirty)
+                    .map(|b| b.title.clone())
+                    .collect();
+                if dirty.is_empty() {
+                    self.perform(ctx, Action::ForceQuit);
+                } else {
+                    let s = self.next_serial();
+                    let msg = if dirty.len() == 1 {
+                        format!("“{}” has changes that haven’t been saved.", dirty[0])
+                    } else {
+                        format!(
+                            "{} files have changes that haven’t been saved.",
+                            dirty.len()
+                        )
+                    };
+                    self.overlay = Overlay::Confirm(Confirm::new(
+                        "Quit without saving?",
+                        &msg,
+                        vec![
+                            (
+                                "Discard Changes".into(),
+                                Btn::Destructive,
+                                vec![Action::ForceQuit],
+                            ),
+                            ("Cancel".into(), Btn::Glass, vec![]),
+                        ],
+                        s,
+                    ));
+                }
+            }
+            Action::ForceQuit => {
+                self.quitting = true;
+                self.runner.stop_quiet();
+                self.persist();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+}

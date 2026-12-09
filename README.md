@@ -1,0 +1,239 @@
+<p align="center">
+  <img src="assets/icon-256.png" width="128" height="128" alt="PyForge icon">
+</p>
+
+# PyForge
+
+[![CI](https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml/badge.svg)](https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml)
+
+PyForge is a small Python IDE written in Rust. It has an editor, a file tree, a
+Run button and an output pane, in one window and one binary. The interface
+follows Apple's Liquid Glass guidance: the toolbar, sidebar and sheets are drawn
+as refracting glass above the code, and the code itself stays plain.
+
+![PyForge in dark appearance](docs/dark.png)
+
+![PyForge in light appearance](docs/light.png)
+
+The same source builds on macOS, Windows and Linux. [Status](#status) says what
+has been tested where.
+
+## Install
+
+There are no prebuilt downloads yet, so you build it from source. That is three
+steps.
+
+### 1. Install the tools
+
+| You need | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Rust 1.95 or newer | [rustup.rs](https://rustup.rs) | [rustup.rs](https://rustup.rs) | [rustup.rs](https://rustup.rs) |
+| A C linker | `xcode-select --install` | "Desktop development with C++" from Visual Studio Build Tools, which the Rust installer offers to set up | `sudo apt install build-essential`, or your distribution's equivalent |
+| Python 3 | python.org, Homebrew or pyenv | python.org or the Microsoft Store | usually already installed |
+
+If you already have Rust, run `rustc --version`. If it prints a version older
+than 1.95, run `rustup update stable`.
+
+### 2. Get the code
+
+```sh
+git clone https://github.com/lucilu1320/pyforge.git
+cd pyforge
+```
+
+### 3. Build and run
+
+```sh
+cargo run --release
+```
+
+The first build compiles the UI toolkit and takes a few minutes. After that a
+rebuild takes seconds. The binary is `target/release/pyforge`
+(`pyforge.exe` on Windows). It needs no other files, so you can copy it anywhere.
+
+To install it as a command you can run from any folder:
+
+```sh
+cargo install --path .
+pyforge                  # start empty
+pyforge script.py        # open a file
+pyforge path/to/project  # open a folder
+```
+
+### macOS: build an app you can double-click
+
+```sh
+./scripts/bundle-macos.sh --install
+```
+
+This builds `PyForge.app` with its icon and copies it to `/Applications`. Leave
+out `--install` to get it in `target/PyForge.app` instead.
+
+The app is signed ad hoc, which is enough for the Mac that built it. It is not
+notarised, so a copy sent to another Mac will be blocked by Gatekeeper. Build it
+on each Mac instead.
+
+An app started from the Finder does not see the `PATH` from your shell. If
+PyForge picks a different Python than your terminal does, choose the one you
+want once and it is remembered. See
+[Choosing the Python interpreter](#choosing-the-python-interpreter).
+
+### Updating
+
+```sh
+git pull
+cargo run --release
+```
+
+## Use
+
+1. Open a folder. Pass it on the command line, choose **Open Folder…** from the
+   **⋯** menu, or drop the folder on the window.
+2. Open a file from the sidebar, or press **+** to make a new one.
+3. Press **Run** (`F5` or `Ctrl+R`). PyForge saves the file and runs it.
+4. If the program calls `input()`, type in the field under the output and press
+   Return.
+5. If the program fails, click a `File "…", line N` line in the traceback to
+   jump to that line.
+
+### What is in it
+
+The editor colours Python, numbers the lines, highlights the current line and
+the matching bracket, and draws indent guides. It has undo and redo, tabs, and
+find and replace.
+
+Typing follows Python's shape. A new line keeps its indent, gains a level after
+`:` and loses one after `return`, `pass`, `break`, `continue` or `raise`.
+Brackets and quotes close themselves, and typing the closing character steps
+over it. Typing a bracket or quote with text selected wraps the selection. Tab
+and Shift+Tab indent and dedent a block, and Backspace in leading whitespace
+removes a whole indent level.
+
+Programs run with `python -u`, so output appears as it is printed. Standard
+output and standard error are both shown, with errors in red.
+
+The sidebar creates, renames and deletes files from its right-click menu.
+**Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
+palette (`Ctrl+Shift+P`) lists every action.
+
+PyForge reopens the last folder and files when it starts.
+
+## Keys
+
+`Ctrl` is `⌘` on macOS. On a Mac keyboard `F5` needs the `fn` key, so `⌘R` is
+easier there.
+
+| Action | Keys |
+| --- | --- |
+| Run | `F5` or `Ctrl+R` |
+| Stop | `Shift+F5` or `Ctrl+.` |
+| New file, open file, open folder | `Ctrl+N`, `Ctrl+O`, `Ctrl+Shift+O` |
+| Save, save as | `Ctrl+S`, `Ctrl+Shift+S` |
+| Close tab | `Ctrl+W` |
+| Next and previous tab | `Ctrl+Tab`, `Ctrl+Shift+Tab` (the Control key on every system) |
+| Jump to tab 1 to 9 | `Ctrl+1` to `Ctrl+9` |
+| Command palette | `Ctrl+Shift+P` |
+| Go to file | `Ctrl+P` |
+| Go to line | `Ctrl+L` |
+| Find, find and replace | `Ctrl+F`, `Ctrl+Alt+F` |
+| Next and previous match | `Ctrl+G`, `Ctrl+Shift+G`, or Return and Shift+Return in the find field |
+| Toggle comment | `Ctrl+/` |
+| Duplicate line | `Ctrl+D` |
+| Move line up or down | `Alt+↑`, `Alt+↓` |
+| Show or hide the sidebar, the output | `Ctrl+B`, `Ctrl+J` |
+| Larger, smaller, default text | `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
+
+Clicking a line number selects that line.
+
+## Choosing the Python interpreter
+
+PyForge looks for an interpreter in this order and uses the first one it finds:
+
+1. The one you picked, if you picked one.
+2. A virtual environment in the open folder named `.venv`, `venv` or `env`.
+3. `python3`, `python` or `py` on your `PATH`.
+4. `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `/usr/bin/python3`.
+
+The interpreter's version shows at the bottom right of the window. Click it, or
+choose **Python Interpreter…** from the **⋯** menu, to pick a different one.
+
+A script runs with its own folder as the working directory. **Run Arguments…**
+in the **⋯** menu sets arguments passed on every run. They are split on spaces,
+and quoting is not supported.
+
+## Settings
+
+Appearance, text size, the last folder and the open files are saved in one
+plain text file:
+
+| System | File |
+| --- | --- |
+| macOS | `~/Library/Application Support/pyforge/session.conf` |
+| Windows | `%APPDATA%\pyforge\session.conf` |
+| Linux | `$XDG_CONFIG_HOME/pyforge/session.conf`, or `~/.config/pyforge/session.conf` |
+
+Delete the file to reset everything.
+
+The **⋯** menu also has **Reduce Transparency**, which swaps the glass for
+opaque surfaces, and **Reduce Motion**, which turns off the animations.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| `error: package requires rustc 1.95 or newer` | Run `rustup update stable` and build again. |
+| "No Python" at the bottom right | No interpreter was found. Click the label and pick the `python3` or `python.exe` you want. |
+| The toolbar and sidebar look flat, not glassy | Either Reduce Transparency is on, or the graphics driver could not run the glass shaders. In the second case PyForge prints one line starting with `pyforge: glass renderer` to the terminal and carries on with opaque surfaces. Everything else works the same. |
+| A file will not open | PyForge opens UTF-8 text files up to 8 MB. |
+| macOS says `PyForge.app` is damaged or cannot be opened | The app was copied from another Mac. Build it on this one with `./scripts/bundle-macos.sh`. |
+
+## Status
+
+This is version 0.1.0. It is built with Rust 1.100 and egui 0.38, the current
+releases at the time of writing.
+
+Every push is built, linted and unit-tested on Linux, macOS and Windows by
+[GitHub Actions](.github/workflows/ci.yml). The macOS job also builds
+`PyForge.app`.
+
+Each feature in this README was exercised by hand on Linux, driving the release
+build through a virtual display. That run used a software renderer, so it shows
+the glass is drawn correctly and says nothing about frame rate on a real GPU.
+
+On macOS it has been built and started on an Apple Silicon Mac, where the glass
+shaders compiled without error. On Windows it has only been built and
+unit-tested, not used.
+
+Not yet exercised by hand: drag and drop, middle-click to close a tab, and
+dragging the edge of the sidebar or output to resize them.
+
+Limits worth knowing before you rely on it:
+
+- Cost grows with file length. On a slow test machine a 6,300-line file costs
+  about 4 ms per frame and 12 ms per keystroke. Ordinary files are far below
+  that.
+- Text inside a selection is drawn in the plain text colour, not its syntax
+  colours.
+- There is no autocomplete, linting or debugger, no multiple cursors, no word
+  wrap, and one window. That is the intended scope.
+
+## How it works
+
+[docs/DESIGN.md](docs/DESIGN.md) explains which Apple guidelines were applied
+and how, how the glass is rendered, and how the editor and the text pipeline
+are put together.
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+has the steps.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+PyForge is an independent project. It is not affiliated with or endorsed by
+Apple. "Liquid Glass" is the name of Apple's design language; the glass effect
+here is a separate implementation written for this project. The syntax colours
+follow the default Xcode themes. The UI toolkit is
+[egui](https://github.com/emilk/egui).
