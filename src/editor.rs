@@ -13,6 +13,7 @@ use egui::{Align, Align2, Event, Id, Key, Layout, Rect, Sense, Shape, Stroke, Ui
 
 use crate::fonts;
 use crate::highlight::{Highlighter, Hit};
+use crate::kind::Kind;
 use crate::text_ops as ops;
 use crate::widgets::{self, Env};
 
@@ -30,6 +31,10 @@ pub struct Buffer {
     pub dirty: bool,
     pub crlf: bool,
     pub python: bool,
+    /// Prose to be read, such as Markdown or a text file, not code.
+    pub prose: bool,
+    /// Whether the reading view is showing instead of the editor.
+    pub reading: bool,
     pub hl: Highlighter,
     saved_hash: u64,
     /// Selection as (anchor, head) char offsets, refreshed every frame.
@@ -66,6 +71,8 @@ impl Buffer {
             dirty: false,
             crlf: false,
             python: true,
+            prose: false,
+            reading: false,
             hl: Highlighter::default(),
             saved_hash: 0,
             sel: (0, 0),
@@ -96,6 +103,11 @@ impl Buffer {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into());
+        // Prose is opened to be read; the toolbar switches to editing.
+        b.prose = Kind::of(&b.title, false) == Kind::Doc;
+        b.reading = b.prose;
+        // A name with no extension counts as Python, but not `LICENSE`.
+        b.python &= !b.prose;
         b.path = Some(path.to_path_buf());
         b.text = text;
         b.crlf = crlf;
@@ -128,6 +140,9 @@ impl Buffer {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into());
         self.python = is_python(Some(&path));
+        self.prose = Kind::of(&self.title, false) == Kind::Doc;
+        self.reading &= self.prose;
+        self.python &= !self.prose;
         self.path = Some(path);
         self.hl = Highlighter::default();
     }
@@ -780,5 +795,40 @@ pub fn show(
     if changed {
         buf.refresh_dirty();
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened(name: &str) -> Buffer {
+        let dir = std::env::temp_dir().join(format!("pyforge-editor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, "hello\n").unwrap();
+        Buffer::open(1, &path).unwrap()
+    }
+
+    #[test]
+    fn prose_opens_in_the_reading_view_and_code_in_the_editor() {
+        for name in ["README.md", "notes.txt", "LICENSE"] {
+            let b = opened(name);
+            assert!(b.prose && b.reading, "{name}");
+            assert!(!b.python, "{name}");
+        }
+        for name in ["main.py", "requirements.txt", "pyproject.toml", "run.sh"] {
+            let b = opened(name);
+            assert!(!b.prose && !b.reading, "{name}");
+        }
+    }
+
+    #[test]
+    fn saving_under_a_new_name_updates_what_the_file_is() {
+        let mut b = opened("draft.py");
+        b.set_path(PathBuf::from("/tmp/draft.md"));
+        assert!(b.prose);
+        // The view is not switched under the user while they are typing.
+        assert!(!b.reading);
     }
 }

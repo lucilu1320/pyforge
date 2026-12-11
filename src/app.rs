@@ -77,6 +77,7 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     PickInterpreter,
+    ToggleReading,
     SetInterpreter(PathBuf),
     TrustFolder(PathBuf),
     NewFilePrompt(PathBuf),
@@ -111,6 +112,8 @@ type Search = (runner::Found, Option<PathBuf>);
 
 pub struct App {
     env: Env,
+    /// What the Markdown renderer keeps between frames.
+    reading_cache: egui_commonmark::CommonMarkCache,
     logo: Logo,
     settings: Settings,
     tabs: Vec<Buffer>,
@@ -159,6 +162,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Action)> {
         (sc(cmd_shift(), Key::P), Action::Commands),
         (sc(cmd(), Key::P), Action::QuickOpen),
         (sc(cmd_shift(), Key::S), Action::SaveAs),
+        (sc(cmd_shift(), Key::V), Action::ToggleReading),
         (sc(cmd(), Key::S), Action::Save),
         (sc(cmd_shift(), Key::O), Action::OpenFolderDialog),
         (sc(cmd(), Key::O), Action::OpenFileDialog),
@@ -223,6 +227,7 @@ impl App {
 
         let mut app = Self {
             env,
+            reading_cache: egui_commonmark::CommonMarkCache::default(),
             logo: Logo::new(&cc.egui_ctx, icon),
             tabs: Vec::new(),
             active: 0,
@@ -497,6 +502,7 @@ impl App {
             ("Find…", Action::Find),
             ("Find and Replace…", Action::Replace),
             ("Go to Line…", Action::GotoLinePrompt),
+            ("Reading View", Action::ToggleReading),
             ("Toggle Sidebar", Action::ToggleSidebar),
             ("Toggle Output", Action::ToggleOutput),
             ("Clear Output", Action::ClearOutput),
@@ -797,9 +803,22 @@ impl App {
                 motion::set_reduced(ctx, self.settings.reduce_motion);
                 self.persist();
             }
+            Action::ToggleReading => {
+                // Only prose has a reading view; code stays in the editor.
+                if let Some(b) = self.active_buf()
+                    && b.prose
+                {
+                    b.reading = !b.reading;
+                    b.want_focus = !b.reading;
+                }
+            }
             Action::Find | Action::Replace => {
                 if self.tabs.is_empty() {
                     return;
+                }
+                // Find works on the text in the editor, so show it.
+                if let Some(b) = self.active_buf() {
+                    b.reading = false;
                 }
                 let sel = self.tabs.get(self.active).and_then(|b| b.selected_text());
                 let was_open = self.find.open;

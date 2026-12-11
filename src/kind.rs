@@ -61,6 +61,12 @@ impl Kind {
     }
 }
 
+/// Whether a file is Markdown, which the reading view draws formatted.
+pub fn is_markdown(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown"))
+}
+
 /// Whether a name is a dot-file or dot-folder, which sort last and are dimmed.
 pub fn is_dot(name: &str) -> bool {
     name.len() > 1 && name.starts_with('.')
@@ -98,6 +104,15 @@ mod tests {
         for (name, is_dir, want) in cases {
             assert_eq!(Kind::of(name, is_dir), want, "{name}");
         }
+    }
+
+    #[test]
+    fn markdown_is_told_from_other_prose() {
+        assert!(is_markdown("README.md"));
+        assert!(is_markdown("Notes.MARKDOWN"));
+        assert!(!is_markdown("notes.txt"));
+        assert!(!is_markdown("md"));
+        assert!(!is_markdown("main.py"));
     }
 
     #[test]

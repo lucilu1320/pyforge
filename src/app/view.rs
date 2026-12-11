@@ -262,15 +262,30 @@ impl App {
             if covered {
                 self.tabs[i].want_focus = false;
             }
-            editor::show(
-                ui,
-                &self.env,
-                &mut self.tabs[i],
-                editor_rect,
-                TOP_INSET,
-                self.settings.font_size,
-                &self.find,
-            );
+            if self.tabs[i].reading {
+                let opened = crate::reader::show(
+                    ui,
+                    &self.env,
+                    &self.tabs[i],
+                    editor_rect,
+                    TOP_INSET,
+                    self.settings.font_size,
+                    &mut self.reading_cache,
+                );
+                if let Some(path) = opened {
+                    self.queue.push(Action::OpenPath(path));
+                }
+            } else {
+                editor::show(
+                    ui,
+                    &self.env,
+                    &mut self.tabs[i],
+                    editor_rect,
+                    TOP_INSET,
+                    self.settings.font_size,
+                    &self.find,
+                );
+            }
             if covered {
                 self.tabs[i].want_focus |= wanted;
             }
@@ -298,7 +313,9 @@ impl App {
         if self.find.open && !self.tabs.is_empty() {
             self.find_bar(ui, editor_rect);
         }
-        if !self.tabs.is_empty() {
+        // The pill reports the caret and the interpreter; neither means
+        // anything while a document is being read.
+        if self.tabs.get(self.active).is_some_and(|b| !b.reading) {
             self.status(ui, editor_rect);
         }
         if side > 0.01 {
@@ -345,6 +362,10 @@ impl App {
 
         // Trailing, right to left: Run (prominent, on its own), More, tools.
         let running = self.runner.running;
+        let (prose, reading) = match self.tabs.get(self.active) {
+            Some(b) if !running => (b.prose, b.reading),
+            _ => (false, false),
+        };
         let k = motion::spring(
             &ctx,
             Id::unique("run.k"),
@@ -369,30 +390,43 @@ impl App {
                 motion::presence(&ctx, Id::unique("run.p"), resp.is_pointer_button_down_on());
             let r = run.shrink(press);
             let tint = widgets::lerp_color(t.accent, t.red, k);
-            self.env
-                .material(&p, r, r.height() * 0.5, Material::Tinted(tint), 1.0, h);
-            let label = if running { "Stop" } else { "Run" };
-            let tw = widgets::text_width(&p, label, fonts::strong(13.0));
-            let x = r.center().x - (11.0 + 7.0 + tw) * 0.5;
-            if running {
-                icon::stop(&p, pos2(x + 5.5, cy), t.on_accent);
+            // A prose file has nothing to run. Its button switches between
+            // reading and editing instead, and is plain glass, not tinted.
+            let material = if prose {
+                Material::Control
             } else {
-                icon::play(&p, pos2(x + 5.0, cy), t.on_accent);
+                Material::Tinted(tint)
+            };
+            self.env.material(&p, r, r.height() * 0.5, material, 1.0, h);
+            let (label, action) = match (prose, reading, running) {
+                (true, true, _) => ("Edit", Action::ToggleReading),
+                (true, false, _) => ("Read", Action::ToggleReading),
+                (false, _, true) => ("Stop", Action::Stop),
+                (false, _, false) => ("Run", Action::Run),
+            };
+            let ink = if prose { t.label } else { t.on_accent };
+            let glyph = if prose { 0.0 } else { 18.0 };
+            let tw = widgets::text_width(&p, label, fonts::strong(13.0));
+            let x = r.center().x - (glyph + tw) * 0.5;
+            if prose {
+                // Text only.
+            } else if running {
+                icon::stop(&p, pos2(x + 5.5, cy), ink);
+            } else {
+                icon::play(&p, pos2(x + 5.0, cy), ink);
             }
             widgets::text(
                 &p,
-                pos2(x + 18.0, cy),
+                pos2(x + glyph, cy),
                 Align2::LEFT_CENTER,
                 label,
                 fonts::strong(13.0),
-                t.on_accent,
+                ink,
             );
             if resp.clicked() {
-                self.queue
-                    .push(if running { Action::Stop } else { Action::Run });
+                self.queue.push(action.clone());
             }
-            let a = if running { Action::Stop } else { Action::Run };
-            resp.on_hover_text(format!("{label}  {}", self.shortcut_text(&ctx, &a)));
+            resp.on_hover_text(format!("{label}  {}", self.shortcut_text(&ctx, &action)));
         }
 
         let more = Rect::from_min_size(pos2(run.left() - 8.0 - BAR_H, y), Vec2::splat(BAR_H));

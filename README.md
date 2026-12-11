@@ -75,9 +75,10 @@ pyforge path/to/project  # open a folder
 This builds `PyForge.app` with its icon and copies it to `/Applications`. Leave
 out `--install` to get it in `target/PyForge.app` instead.
 
-`PyForge.app` then appears under **Open With** for Python files in the Finder.
-To make it the app that opens `.py` files on a double-click, choose **Get Info**
-on any `.py` file, pick PyForge under **Open with**, and click **Change All**.
+`PyForge.app` then appears under **Open With** for Python, Markdown and text
+files in the Finder, and opens a single file without needing a folder. To make
+it the app that opens `.py` files on a double-click, choose **Get Info** on any
+`.py` file, pick PyForge under **Open with**, and click **Change All**.
 
 The app is signed ad hoc, which is enough for the Mac that built it. It is not
 notarised, so a copy sent to another Mac will be blocked by Gatekeeper. Build it
@@ -134,6 +135,14 @@ menu.
 **Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
 palette (`Ctrl+Shift+P`) lists every action.
 
+Markdown and text files open in a reading view. Markdown is drawn as a
+formatted page, with headings, lists, tables, links and code blocks, and Python
+blocks take the editor's colours. Plain text is shown wrapped to a readable
+width. The toolbar's **Edit** button, where **Run** sits for code, switches to
+the editor, and **Read** switches back. A link to a web page opens in your
+browser, a link to a file beside the document opens it in PyForge, and any other
+kind of link is ignored.
+
 PyForge reopens the last folder and files when it starts.
 
 ## Keys
@@ -156,6 +165,7 @@ easier there.
 | Find, find and replace | `Ctrl+F`, `Ctrl+Alt+F` |
 | Next and previous match | `Ctrl+G`, `Ctrl+Shift+G`, or Return and Shift+Return in the find field |
 | Toggle comment | `Ctrl+/` |
+| Reading view, for Markdown and text | `Ctrl+Shift+V` |
 | Duplicate line | `Ctrl+D` |
 | Move line up or down | `Alt+↑`, `Alt+↓` |
 | Show or hide the sidebar, the output | `Ctrl+B`, `Ctrl+J` |

@@ -182,6 +182,25 @@ it. The output pane keeps the most recent 8,000 lines.
 
 Stop kills the process. Closing the window does the same.
 
+## Reading view
+
+Prose (Markdown, text files, a `LICENSE`) opens to be read, not edited.
+`src/reader.rs` draws it in the content layer, in place of the editor: one
+centred column no wider than 760 pt, under a line that names the file and says
+how long it is. For a prose tab the toolbar's Run button becomes Edit or Read.
+
+Markdown is drawn by the `egui_commonmark` crate. Three things are PyForge's
+own. Python code blocks are coloured by `src/lexer.rs`, so code looks the same
+in a document as in the editor. The app's theme forces a single text colour,
+which is lifted inside the page so that links and bold text can differ. And
+links do not go straight to the system: `reader::link_target` lets through
+web and mail addresses, opens a file beside the document in PyForge, and drops
+everything else, because a `file:` or custom-scheme link could start another
+program.
+
+Plain text keeps a fixed-width face, since it lines things up with spaces, and
+wraps to the column.
+
 ## Colour
 
 The window is grey apart from the code, and colour is added only where it says
@@ -230,6 +249,7 @@ the strip has no height there.
 | `src/text_ops.rs` | Pure editing operations, with tests |
 | `src/lexer.rs` | Python tokenizer, with tests |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
+| `src/reader.rs` | The reading view for Markdown and text |
 | `src/kind.rs` | Kinds of file, for icons and colours |
 | `src/tone.rs` | What each line of program output is |
 | `src/glass.rs` | The glass renderer |
