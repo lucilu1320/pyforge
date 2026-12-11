@@ -141,7 +141,9 @@ blocks take the editor's colours. Plain text is shown wrapped to a readable
 width. The toolbar's **Edit** button, where **Run** sits for code, switches to
 the editor, and **Read** switches back. A link to a web page opens in your
 browser, a link to a file beside the document opens it in PyForge, and any other
-kind of link is ignored.
+kind of link is ignored. A document can show PNG or TIFF pictures of up to
+16 MB that sit in its own folder or below it. Pictures from the web, or from
+elsewhere on disk, are not loaded.
 
 PyForge reopens the last folder and files when it starts.
 

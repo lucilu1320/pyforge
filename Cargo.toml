@@ -13,7 +13,10 @@ categories = ["development-tools", "text-editors"]
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard", "links"] }
 egui = "0.38"
-egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark", "load-images"] }
+# No "load-images": that installs a loader that reads any path a document
+# names. Pictures are read by src/pictures.rs instead; egui_extras only decodes.
+egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
+egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 # eframe is built on winit and does not re-export it. PyForge creates the event
 # loop itself so it can listen for files the system asks it to open.
 winit = { version = "0.30", default-features = false }

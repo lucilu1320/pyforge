@@ -14,6 +14,7 @@ use crate::editor::Buffer;
 use crate::fonts;
 use crate::kind::{Kind, is_markdown};
 use crate::lexer;
+use crate::pictures;
 use crate::theme::Theme;
 use crate::widgets::{self, Env, icon};
 
@@ -73,7 +74,7 @@ fn has_scheme(url: &str) -> bool {
 }
 
 /// Turns `%20` and the like back into the characters they stand for.
-fn percent_decoded(s: &str) -> String {
+pub fn percent_decoded(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -272,12 +273,10 @@ pub fn show(
                         let mut viewer = CommonMarkViewer::new()
                             .render_codeblock_fn("python", Some(&python))
                             .render_codeblock_fn("py", Some(&python));
-                        if let Some(folder) = folder {
-                            // Pictures named beside the document are found there.
-                            viewer = viewer.default_implicit_uri_scheme(format!(
-                                "file://{}/",
-                                folder.display()
-                            ));
+                        // Pictures go through PyForge's own loader, which
+                        // only reads files inside the document's folder.
+                        if let Some(scheme) = folder.and_then(pictures::scheme_for) {
+                            viewer = viewer.default_implicit_uri_scheme(scheme);
                         }
                         viewer.show(ui, cache, &buf.text);
                     } else {

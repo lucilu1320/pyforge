@@ -198,6 +198,13 @@ web and mail addresses, opens a file beside the document in PyForge, and drops
 everything else, because a `file:` or custom-scheme link could start another
 program.
 
+Pictures are read by `src/pictures.rs`, not by the toolkit's own file loader,
+which is left out of the build. That loader reads whatever path a document
+names, of any size, including a device such as `/dev/zero`. PyForge's reads
+only an ordinary file of at most 16 MB whose real location, after following
+`..` and symbolic links, is inside the document's folder. Nothing is fetched
+from the web.
+
 Plain text keeps a fixed-width face, since it lines things up with spaces, and
 wraps to the column.
 
@@ -250,6 +257,7 @@ the strip has no height there.
 | `src/lexer.rs` | Python tokenizer, with tests |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
 | `src/reader.rs` | The reading view for Markdown and text |
+| `src/pictures.rs` | Loads a document's pictures, from its folder only |
 | `src/kind.rs` | Kinds of file, for icons and colours |
 | `src/tone.rs` | What each line of program output is |
 | `src/glass.rs` | The glass renderer |

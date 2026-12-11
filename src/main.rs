@@ -13,6 +13,7 @@ mod logo;
 mod motion;
 mod open_files;
 mod overlays;
+mod pictures;
 mod reader;
 mod runner;
 mod settings;
