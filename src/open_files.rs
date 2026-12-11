@@ -18,6 +18,8 @@ pub fn set_context(ctx: &egui::Context) {
 }
 
 /// Queues paths to be opened and wakes the UI if it is idle.
+// Only macOS hands files over this way; elsewhere only the tests call it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn push(paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;

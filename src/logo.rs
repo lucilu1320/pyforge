@@ -63,7 +63,7 @@ mod tests {
     /// The box around the fully opaque pixels: (left, top, right, bottom).
     fn opaque_box(icon: &IconData) -> (u32, u32, u32, u32) {
         let (mut l, mut t, mut r, mut b) = (u32::MAX, u32::MAX, 0, 0);
-        for (i, px) in icon.rgba.chunks_exact(4).enumerate() {
+        for (i, px) in icon.rgba.as_chunks::<4>().0.iter().enumerate() {
             if px[3] == 255 {
                 let (x, y) = (i as u32 % icon.width, i as u32 / icon.width);
                 (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
