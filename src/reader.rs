@@ -14,7 +14,7 @@ use crate::editor::Buffer;
 use crate::fonts;
 use crate::kind::{Kind, is_markdown};
 use crate::lexer;
-use crate::pictures;
+use crate::pictures::DocPictures;
 use crate::theme::Theme;
 use crate::widgets::{self, Env, icon};
 
@@ -173,6 +173,14 @@ fn python_block(ui: &mut Ui, t: &Theme, font: &FontId, code: &str) {
         });
 }
 
+/// What drawing a document needs from the app besides the document itself.
+pub struct Page<'a> {
+    /// What the Markdown renderer keeps between frames.
+    pub cache: &'a mut CommonMarkCache,
+    /// Loads the document's pictures, from its own folder only.
+    pub pictures: &'a DocPictures,
+}
+
 /// Draws a prose file to be read. Returns a file the reader asked to open by
 /// clicking a link to it.
 pub fn show(
@@ -182,8 +190,9 @@ pub fn show(
     rect: Rect,
     top_inset: f32,
     font_size: f32,
-    cache: &mut CommonMarkCache,
+    page: Page<'_>,
 ) -> Option<PathBuf> {
+    let Page { cache, pictures } = page;
     let t = env.theme;
     let folder = buf.path.as_deref().and_then(Path::parent);
     let markdown = is_markdown(&buf.title);
@@ -275,7 +284,7 @@ pub fn show(
                             .render_codeblock_fn("py", Some(&python));
                         // Pictures go through PyForge's own loader, which
                         // only reads files inside the document's folder.
-                        if let Some(scheme) = folder.and_then(pictures::scheme_for) {
+                        if let Some(scheme) = folder.and_then(|f| pictures.scheme_for(f)) {
                             viewer = viewer.default_implicit_uri_scheme(scheme);
                         }
                         viewer.show(ui, cache, &buf.text);

@@ -205,6 +205,13 @@ only an ordinary file of at most 16 MB whose real location, after following
 `..` and symbolic links, is inside the document's folder. Nothing is fetched
 from the web.
 
+The folder is never read out of a picture's address, because a document could
+then write an address naming any folder as its own. The reading view registers
+each document's folder with the loader and gets back a key that is random for
+every run of the app; the address carries the key, and the loader looks the
+folder up. Size and kind are checked on the file once it is open, not only on
+its path beforehand.
+
 Plain text keeps a fixed-width face, since it lines things up with spaces, and
 wraps to the column.
 

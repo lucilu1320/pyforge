@@ -270,7 +270,10 @@ impl App {
                     editor_rect,
                     TOP_INSET,
                     self.settings.font_size,
-                    &mut self.reading_cache,
+                    crate::reader::Page {
+                        cache: &mut self.reading_cache,
+                        pictures: &self.pictures,
+                    },
                 );
                 if let Some(path) = opened {
                     self.queue.push(Action::OpenPath(path));

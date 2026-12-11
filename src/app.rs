@@ -114,6 +114,8 @@ pub struct App {
     env: Env,
     /// What the Markdown renderer keeps between frames.
     reading_cache: egui_commonmark::CommonMarkCache,
+    /// Loads the pictures in documents, from each document's own folder.
+    pictures: std::sync::Arc<crate::pictures::DocPictures>,
     logo: Logo,
     settings: Settings,
     tabs: Vec<Buffer>,
@@ -228,6 +230,7 @@ impl App {
         let mut app = Self {
             env,
             reading_cache: egui_commonmark::CommonMarkCache::default(),
+            pictures: Default::default(),
             logo: Logo::new(&cc.egui_ctx, icon),
             tabs: Vec::new(),
             active: 0,
@@ -279,8 +282,7 @@ impl App {
         }
         app.resolve_python();
         crate::open_files::set_context(&cc.egui_ctx);
-        cc.egui_ctx
-            .add_bytes_loader(std::sync::Arc::new(crate::pictures::DocPictures::default()));
+        cc.egui_ctx.add_bytes_loader(app.pictures.clone());
         app
     }
 
