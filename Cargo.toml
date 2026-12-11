@@ -13,6 +13,14 @@ categories = ["development-tools", "text-editors"]
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard"] }
 egui = "0.38"
+# eframe is built on winit and does not re-export it. PyForge creates the event
+# loop itself so it can listen for files the system asks it to open.
+winit = { version = "0.30", default-features = false }
+
+# Receiving "open this file" from the Finder and the Dock.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString", "NSURL"] }
 
 [profile.release]
 opt-level = 3

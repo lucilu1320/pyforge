@@ -83,7 +83,10 @@ impl eframe::App for App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        for p in dropped {
+        // Files the system asked to open (the Finder, the Dock icon) are
+        // handled exactly like files dropped on the window.
+        let opened = crate::open_files::take();
+        for p in dropped.into_iter().chain(opened) {
             self.queue.push(if p.is_dir() {
                 Action::OpenFolder(p)
             } else {

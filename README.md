@@ -75,6 +75,10 @@ pyforge path/to/project  # open a folder
 This builds `PyForge.app` with its icon and copies it to `/Applications`. Leave
 out `--install` to get it in `target/PyForge.app` instead.
 
+`PyForge.app` then appears under **Open With** for Python files in the Finder.
+To make it the app that opens `.py` files on a double-click, choose **Get Info**
+on any `.py` file, pick PyForge under **Open with**, and click **Change All**.
+
 The app is signed ad hoc, which is enough for the Mac that built it. It is not
 notarised, so a copy sent to another Mac will be blocked by Gatekeeper. Build it
 on each Mac instead.

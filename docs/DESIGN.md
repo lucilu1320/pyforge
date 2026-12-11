@@ -155,6 +155,23 @@ repaints only at each blink.
 Work that can block stays off the UI thread: reading a program's output,
 waiting for it to exit, and probing for a Python interpreter.
 
+## Files opened from the Finder
+
+On macOS, a file opened with **Open With** or dropped on the Dock icon arrives
+as a message to the application, not as a command-line argument. When it
+launches PyForge, it arrives during start-up, before the window exists.
+
+eframe would normally make and run the event loop itself. PyForge makes it in
+`src/main.rs` instead, so that it can start listening first. winit, eframe's
+windowing layer, sets its own application delegate and stops the app if that
+delegate is replaced, and the delegate has no method for opening files. So
+`src/open_files.rs` adds that one method, `application:openURLs:`, to winit's
+delegate class. The paths wait in a queue until the app takes them, and are
+then opened like files dropped on the window.
+
+`scripts/bundle-macos.sh` declares Python scripts in `Info.plist`, with the
+rank "Alternate": PyForge is offered for them without becoming their default.
+
 ## Running programs
 
 `src/runner.rs` starts `python -u <file>` in the file's folder, with pipes for
@@ -194,6 +211,7 @@ the strip has no height there.
 | `src/highlight.rs` | Tokens to laid-out text, and search |
 | `src/glass.rs` | The glass renderer |
 | `src/logo.rs` | The icon as drawn inside the window |
+| `src/open_files.rs` | Files opened from the Finder or the Dock |
 | `src/widgets.rs` | Materials, buttons, fields, rows, sheets, popovers |
 | `src/overlays.rs` | Menus, command palette, file, confirm and prompt sheets |
 | `src/explorer.rs` | Project tree |

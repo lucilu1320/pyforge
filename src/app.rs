@@ -271,6 +271,7 @@ impl App {
             None => {}
         }
         app.resolve_python();
+        crate::open_files::set_context(&cc.egui_ctx);
         app
     }
 

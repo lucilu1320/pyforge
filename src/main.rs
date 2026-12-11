@@ -10,6 +10,7 @@ mod highlight;
 mod lexer;
 mod logo;
 mod motion;
+mod open_files;
 mod overlays;
 mod runner;
 mod settings;
@@ -46,9 +47,21 @@ fn main() -> eframe::Result<()> {
             .with_title_shown(false),
         ..Default::default()
     };
-    eframe::run_native(
+    // PyForge makes the event loop itself, rather than through
+    // `eframe::run_native`, so that it can start listening for files the
+    // system asks it to open before the loop runs. A file opened from the
+    // Finder while PyForge is not yet running is asked for during start-up.
+    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
+    open_files::listen();
+    let mut app = eframe::create_native(
         app::APP_NAME,
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, &logo)))),
-    )
+        &event_loop,
+    );
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| eframe::Error::AppCreation(Box::new(e)))
 }
