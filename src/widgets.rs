@@ -12,6 +12,7 @@ use egui::{
 
 use crate::fonts;
 use crate::glass::{self, Glass};
+use crate::kind::Kind;
 use crate::motion;
 use crate::theme::Theme;
 
@@ -341,6 +342,62 @@ pub mod icon {
         }
     }
 
+    /// A folder: solid when closed, hollow when its contents are showing.
+    pub fn folder(p: &Painter, c: Pos2, open: bool, color: Color32) {
+        let body = Rect::from_center_size(c + vec2(0.0, 1.0), vec2(13.0, 9.0));
+        let tab = Rect::from_min_size(pos2(body.left(), body.top() - 2.0), vec2(6.0, 4.0));
+        p.rect_filled(tab, CornerRadius::from(1.5), color);
+        if open {
+            p.rect_filled(body, CornerRadius::from(2.0), color.gamma_multiply(0.28));
+            p.rect_stroke(
+                body.shrink(0.6),
+                2.0,
+                Stroke::new(1.2_f32, color),
+                egui::StrokeKind::Middle,
+            );
+        } else {
+            p.rect_filled(body, CornerRadius::from(2.0), color);
+        }
+    }
+
+    /// A page, marked by what the file is: solid for Python, lines for prose,
+    /// a dot for settings, angle brackets for other code, plain otherwise.
+    pub fn file(p: &Painter, c: Pos2, kind: Kind, color: Color32) {
+        let page = Rect::from_center_size(c, vec2(9.5, 12.0));
+        let line = Stroke::new(1.1_f32, color);
+        if kind == Kind::Python {
+            p.rect_filled(page, CornerRadius::from(2.0), color);
+            return;
+        }
+        p.rect_filled(page, CornerRadius::from(2.0), color.gamma_multiply(0.16));
+        p.rect_stroke(page.shrink(0.55), 2.0, line, egui::StrokeKind::Middle);
+        match kind {
+            Kind::Doc => {
+                for dy in [-1.6, 1.6] {
+                    p.line_segment([c + vec2(-2.2, dy), c + vec2(2.2, dy)], line);
+                }
+            }
+            Kind::Config => {
+                p.circle_filled(c, 1.6, color);
+            }
+            Kind::Code => {
+                p.add(Shape::line(
+                    vec![
+                        c + vec2(-0.6, -2.2),
+                        c + vec2(-2.6, 0.0),
+                        c + vec2(-0.6, 2.2),
+                    ],
+                    line,
+                ));
+                p.add(Shape::line(
+                    vec![c + vec2(0.6, -2.2), c + vec2(2.6, 0.0), c + vec2(0.6, 2.2)],
+                    line,
+                ));
+            }
+            Kind::Folder | Kind::Python | Kind::Other => {}
+        }
+    }
+
     /// Command key-like glyph for the palette: a prompt chevron and a line.
     pub fn command(p: &Painter, c: Pos2, color: Color32) {
         p.add(Shape::line(
@@ -363,36 +420,6 @@ pub mod icon {
                 c + vec2(3.8, -1.8 * d),
             ],
             Stroke::new(1.6_f32, color),
-        ));
-    }
-
-    pub fn folder(p: &Painter, c: Pos2, color: Color32) {
-        let r = Rect::from_center_size(c + vec2(0.0, 0.5), vec2(14.0, 10.0));
-        p.add(Shape::closed_line(
-            vec![
-                pos2(r.left(), r.top() + 1.5),
-                pos2(r.left() + 1.5, r.top() - 1.0),
-                pos2(r.left() + 5.2, r.top() - 1.0),
-                pos2(r.left() + 6.8, r.top() + 1.0),
-                pos2(r.right(), r.top() + 1.0),
-                pos2(r.right(), r.bottom()),
-                pos2(r.left(), r.bottom()),
-            ],
-            Stroke::new(1.3_f32, color),
-        ));
-    }
-
-    pub fn doc(p: &Painter, c: Pos2, color: Color32) {
-        let r = Rect::from_center_size(c, vec2(10.0, 13.0));
-        p.add(Shape::closed_line(
-            vec![
-                r.left_top(),
-                pos2(r.right() - 3.5, r.top()),
-                pos2(r.right(), r.top() + 3.5),
-                r.right_bottom(),
-                r.left_bottom(),
-            ],
-            Stroke::new(1.3_f32, color),
         ));
     }
 

@@ -182,6 +182,27 @@ it. The output pane keeps the most recent 8,000 lines.
 
 Stop kills the process. Closing the window does the same.
 
+## Colour
+
+The window is grey apart from the code, and colour is added only where it says
+something. There are three places.
+
+A file's kind has a colour (`Theme::kind` in `src/theme.rs`, kinds in
+`src/kind.rs`), used on its icon in the sidebar, on its tab and in the file
+sheets. Each kind also has its own icon shape, so the colour is never the only
+cue.
+
+In the sidebar, the lines joining a folder to its entries are grey, except for
+the folder that holds the file being edited, whose lines take the accent
+colour.
+
+In the output pane, `src/tone.rs` decides what each line is: part of a
+traceback, the line naming an exception, a warning, a log line at some level,
+or ordinary output. It judges every line on its own, because the pane lays out
+only the lines on screen. Log levels are matched in capitals near the start of
+a line, as `logging` writes them, and only on standard error, so a program
+that prints the word "error" is left alone.
+
 ## Title bar
 
 On macOS the system's title bar is made see-through and its text is hidden.
@@ -209,6 +230,8 @@ the strip has no height there.
 | `src/text_ops.rs` | Pure editing operations, with tests |
 | `src/lexer.rs` | Python tokenizer, with tests |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
+| `src/kind.rs` | Kinds of file, for icons and colours |
+| `src/tone.rs` | What each line of program output is |
 | `src/glass.rs` | The glass renderer |
 | `src/logo.rs` | The icon as drawn inside the window |
 | `src/open_files.rs` | Files opened from the Finder or the Dock |

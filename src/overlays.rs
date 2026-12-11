@@ -7,6 +7,7 @@ use egui::{Align, Align2, Context, Id, Key, Layout, Pos2, Rect, Sense, Vec2, pos
 
 use crate::app::Action;
 use crate::fonts;
+use crate::kind::Kind;
 use crate::widgets::{self, Btn, Env, icon};
 
 pub enum Outcome {
@@ -991,11 +992,13 @@ impl FileDialog {
                         if ui.is_rect_visible(r) {
                             let p = ui.painter();
                             let cy = r.center().y;
-                            let ic = if dim { t.label4 } else { t.label2 };
+                            // The same icons and colours as the sidebar.
+                            let kind = Kind::of(&it.name, it.is_dir);
+                            let ic = t.kind(kind).gamma_multiply(if dim { 0.45 } else { 1.0 });
                             if it.is_dir {
-                                icon::folder(p, pos2(r.left() + 16.0, cy), ic);
+                                icon::folder(p, pos2(r.left() + 16.0, cy), false, ic);
                             } else {
-                                icon::doc(p, pos2(r.left() + 16.0, cy), ic);
+                                icon::file(p, pos2(r.left() + 16.0, cy), kind, ic);
                             }
                             widgets::label(
                                 p,

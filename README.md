@@ -119,10 +119,18 @@ over it. Typing a bracket or quote with text selected wraps the selection. Tab
 and Shift+Tab indent and dedent a block, and Backspace in leading whitespace
 removes a whole indent level.
 
-Programs run with `python -u`, so output appears as it is printed. Standard
-output and standard error are both shown, with errors in red.
+Programs run with `python -u`, so output appears as it is printed. The output
+pane colours each line by what it is. In a traceback, the `File` lines are blue
+and can be clicked, the quoted source is plain, and the line naming the error is
+red on a red wash. Warnings are yellow, debug-level log lines are dimmed, and the
+header says in green or red how the run ended.
 
-The sidebar creates, renames and deletes files from its right-click menu.
+The sidebar draws the folder tree with branch lines, and lights the branch of
+the folder you are working in. Every entry has an icon in the colour of its
+kind: folders blue, Python yellow, prose teal, settings purple, other code
+orange. Tabs carry the same icon. Names starting with a dot sort last and are
+dimmed. The sidebar creates, renames and deletes files from its right-click
+menu.
 **Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
 palette (`Ctrl+Shift+P`) lists every action.
 

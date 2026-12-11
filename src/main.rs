@@ -7,6 +7,7 @@ mod explorer;
 mod fonts;
 mod glass;
 mod highlight;
+mod kind;
 mod lexer;
 mod logo;
 mod motion;
@@ -16,6 +17,7 @@ mod runner;
 mod settings;
 mod text_ops;
 mod theme;
+mod tone;
 mod widgets;
 
 fn main() -> eframe::Result<()> {

@@ -7,10 +7,28 @@ use egui::{Sense, Ui, pos2, vec2};
 
 use crate::app::Action;
 use crate::fonts;
+use crate::kind::{Kind, is_dot};
 use crate::motion;
 use crate::widgets::{self, Env, icon};
 
 pub const ROW_H: f32 = 28.0;
+/// How far each level of the tree is set in from the one above.
+const INDENT: f32 = 14.0;
+
+/// One of the lines that join a folder to its entries, as seen from a row
+/// further down the tree.
+struct Branch {
+    /// Whether the line carries on below this row to a later entry.
+    more: bool,
+    /// Whether it belongs to the folder of the file being edited.
+    lit: bool,
+}
+
+/// Where the line under a folder at `level` runs: beneath its chevron, on a
+/// half pixel so that a one-point line stays sharp.
+fn guide_x(left: f32, level: usize) -> f32 {
+    (left + 8.0 + level as f32 * INDENT + 5.0).floor() + 0.5
+}
 
 pub struct Node {
     pub path: PathBuf,
@@ -72,12 +90,18 @@ fn read_dir(path: &Path, open: &HashSet<PathBuf>) -> Vec<Node> {
             kids,
         });
     }
-    out.sort_by(|a, b| {
+    sort(&mut out);
+    out
+}
+
+/// Orders one folder's entries for the sidebar.
+fn sort(nodes: &mut [Node]) {
+    nodes.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)
+            .then_with(|| is_dot(&a.name).cmp(&is_dot(&b.name)))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    out
 }
 
 #[derive(Default)]
@@ -133,7 +157,7 @@ impl Explorer {
 
     pub fn show(&mut self, ui: &mut Ui, env: &Env, active: Option<&Path>, out: &mut Vec<Action>) {
         let root = self.root.clone();
-        Self::rows(ui, env, &mut self.nodes, 0, active, out);
+        Self::rows(ui, env, &mut self.nodes, 0, &mut Vec::new(), active, out);
         // Blank area below the tree: context menu for the project root.
         let rest = ui.available_rect_before_wrap();
         if rest.height() > 4.0 {
@@ -149,24 +173,69 @@ impl Explorer {
         }
     }
 
+    /// Draws one folder's entries and, below each open folder, its own.
+    ///
+    /// `trail` describes the folders above this one, outermost first, leaving
+    /// out the top level: one [`Branch`] for each line that passes these rows
+    /// on its way down to a later entry.
     fn rows(
         ui: &mut Ui,
         env: &Env,
         nodes: &mut [Node],
         depth: usize,
+        trail: &mut Vec<Branch>,
         active: Option<&Path>,
         out: &mut Vec<Action>,
     ) {
         let t = env.theme;
-        for node in nodes.iter_mut() {
+        let active_dir = active.and_then(Path::parent);
+        let count = nodes.len();
+        for (i, node) in nodes.iter_mut().enumerate() {
+            let last = i + 1 == count;
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
             let selected = !node.is_dir && active == Some(node.path.as_path());
+            // The line this row hangs from is lit when the row sits beside
+            // the file being edited, so the eye finds that folder at once.
+            let lit = active_dir.is_some() && node.path.parent() == active_dir;
             let resp = widgets::row(ui, env, rect, &node.path, 8.0, selected, Sense::click());
             if ui.is_rect_visible(rect) {
                 let p = ui.painter();
-                let x = rect.left() + 8.0 + depth as f32 * 14.0;
+                let x = rect.left() + 8.0 + depth as f32 * INDENT;
                 let cy = rect.center().y;
+                // Rows are a point apart; lines bridge that gap.
+                let top = rect.top() - ui.spacing().item_spacing.y;
+                let stroke = |lit: bool| {
+                    let color = if lit {
+                        t.accent.gamma_multiply(0.8)
+                    } else {
+                        t.label4
+                    };
+                    egui::Stroke::new(1.0_f32, color)
+                };
+                // Lines of the folders further out, passing straight through.
+                for (level, branch) in trail.iter().enumerate() {
+                    if branch.more {
+                        let gx = guide_x(rect.left(), level);
+                        p.line_segment(
+                            [pos2(gx, top), pos2(gx, rect.bottom())],
+                            stroke(branch.lit),
+                        );
+                    }
+                }
+                // This row's own branch: down from the folder above, then
+                // across to the row. It runs on down unless this is the last.
+                if depth > 0 {
+                    let gx = guide_x(rect.left(), depth - 1);
+                    let end = if last { cy } else { rect.bottom() };
+                    let reach = if node.is_dir { x - 1.0 } else { x + 11.0 };
+                    p.line_segment([pos2(gx, top), pos2(gx, end)], stroke(lit));
+                    p.line_segment([pos2(gx, cy), pos2(reach, cy)], stroke(lit));
+                }
+
+                let kind = Kind::of(&node.name, node.is_dir);
+                let dot = is_dot(&node.name);
+                let tint = t.kind(kind).gamma_multiply(if dot { 0.55 } else { 1.0 });
                 if node.is_dir {
                     let turn = motion::spring(
                         ui.ctx(),
@@ -175,20 +244,26 @@ impl Explorer {
                         motion::SNAPPY,
                     );
                     icon::chevron(p, pos2(x + 5.0, cy), turn, t.label3);
+                    icon::folder(p, pos2(x + 21.0, cy), node.open, tint);
+                } else {
+                    icon::file(p, pos2(x + 21.0, cy), kind, tint);
                 }
-                let is_py = node.name.ends_with(".py");
-                let color = if selected || node.is_dir || is_py {
+                let color = if selected {
+                    t.label
+                } else if dot {
+                    t.label3
+                } else if node.is_dir || kind == Kind::Python {
                     t.label
                 } else {
                     t.label2
                 };
                 widgets::label(
                     p,
-                    pos2(x + 16.0, cy),
+                    pos2(x + 33.0, cy),
                     &node.name,
                     fonts::ui(13.0),
                     color,
-                    rect.right() - (x + 16.0) - 8.0,
+                    rect.right() - (x + 33.0) - 8.0,
                 );
             }
             if resp.clicked() {
@@ -213,7 +288,14 @@ impl Explorer {
                 && node.open
                 && let Some(kids) = node.kids.as_mut()
             {
-                Self::rows(ui, env, kids, depth + 1, active, out);
+                // The top level hangs from nothing, so it adds no line.
+                if depth > 0 {
+                    trail.push(Branch { more: !last, lit });
+                }
+                Self::rows(ui, env, kids, depth + 1, trail, active, out);
+                if depth > 0 {
+                    trail.pop();
+                }
             }
         }
     }
@@ -250,4 +332,46 @@ pub fn walk_files(root: &Path, limit: usize) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(name: &str, is_dir: bool) -> Node {
+        Node {
+            path: PathBuf::from(name),
+            name: name.to_string(),
+            is_dir,
+            open: false,
+            kids: None,
+        }
+    }
+
+    #[test]
+    fn folders_come_first_and_dot_names_last_in_each_group() {
+        let mut nodes = vec![
+            node("zeta.py", false),
+            node(".env", false),
+            node("tests", true),
+            node(".venv", true),
+            node("Alpha.py", false),
+            node("bolna", true),
+            node(".gitignore", false),
+        ];
+        sort(&mut nodes);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "bolna",
+                "tests",
+                ".venv",
+                "Alpha.py",
+                "zeta.py",
+                ".env",
+                ".gitignore"
+            ]
+        );
+    }
 }

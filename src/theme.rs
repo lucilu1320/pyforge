@@ -11,6 +11,7 @@
 
 use egui::{Color32, CornerRadius, Stroke, Vec2};
 
+use crate::kind::Kind;
 use crate::lexer::Tok;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,6 +68,10 @@ pub struct Theme {
     pub on_accent: Color32,
     pub red: Color32,
     pub orange: Color32,
+    pub green: Color32,
+    pub yellow: Color32,
+    pub purple: Color32,
+    pub teal: Color32,
 
     // editor
     pub selection: Color32,
@@ -116,6 +121,10 @@ pub const DARK: Theme = Theme {
     on_accent: rgb(0xFFFFFF),
     red: rgb(0xFF453A),
     orange: rgb(0xFF9F0A),
+    green: rgb(0x30D158),
+    yellow: rgb(0xF5C542),
+    purple: rgb(0xBF5AF2),
+    teal: rgb(0x40C8E0),
 
     selection: rgb(0x46516A),
     current_line: rgb(0x25262D),
@@ -162,6 +171,10 @@ pub const LIGHT: Theme = Theme {
     on_accent: rgb(0xFFFFFF),
     red: rgb(0xD70015),
     orange: rgb(0xC93400),
+    green: rgb(0x248A3D),
+    yellow: rgb(0xC98A00),
+    purple: rgb(0x8944AB),
+    teal: rgb(0x0E7A8D),
 
     selection: rgb(0xB3D7FF),
     current_line: rgb(0xEEF5FF),
@@ -196,6 +209,20 @@ impl Theme {
         match mode {
             Mode::Dark => DARK,
             Mode::Light => LIGHT,
+        }
+    }
+
+    /// The colour that stands for a kind of file, on its icon in the sidebar
+    /// and on its tab. Colour is only ever a second cue: each kind also has
+    /// its own icon shape.
+    pub fn kind(&self, kind: Kind) -> Color32 {
+        match kind {
+            Kind::Folder => self.accent,
+            Kind::Python => self.yellow,
+            Kind::Doc => self.teal,
+            Kind::Config => self.purple,
+            Kind::Code => self.orange,
+            Kind::Other => self.label3,
         }
     }
 

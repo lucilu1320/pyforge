@@ -13,6 +13,7 @@ use crate::editor::{self, Buffer, Find};
 use crate::explorer::{self, Explorer};
 use crate::fonts;
 use crate::glass::Glass;
+use crate::kind::Kind;
 use crate::logo::Logo;
 use crate::motion;
 use crate::overlays::{
@@ -22,6 +23,7 @@ use crate::overlays::{
 use crate::runner::{self, Runner, Stream};
 use crate::settings::Settings;
 use crate::theme::Theme;
+use crate::tone::{self, Tone};
 use crate::widgets::{self, BAR_H, Btn, EDGE, Env, Material, TITLE_H, icon};
 
 mod view;

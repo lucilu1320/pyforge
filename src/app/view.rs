@@ -567,6 +567,16 @@ impl App {
                     }
                 } else if b.dirty {
                     p.circle_filled(slot.center(), 3.2, t.label2);
+                } else {
+                    let kind = if b.python {
+                        Kind::Python
+                    } else {
+                        Kind::of(&b.title, false)
+                    };
+                    let tint = t
+                        .kind(kind)
+                        .gamma_multiply(if selected { 1.0 } else { 0.7 });
+                    icon::file(&p, slot.center(), kind, tint);
                 }
             }
             let left = if roomy {
@@ -760,12 +770,15 @@ impl App {
                 200.0,
             );
         } else if let Some((code, dur)) = self.runner.last {
+            let secs = dur.as_secs_f32();
             let (text, color) = match code {
-                Some(0) => (format!("Finished in {:.2}s", dur.as_secs_f32()), t.label2),
-                Some(c) => (format!("Exit code {c}"), t.red),
+                Some(0) => (format!("Finished in {secs:.2}s"), t.green),
+                Some(c) => (format!("Failed with exit code {c} after {secs:.2}s"), t.red),
                 None => ("Stopped".to_string(), t.label2),
             };
-            widgets::label(&p, pos2(sx, cy), &text, fonts::ui(12.0), color, 240.0);
+            p.circle_filled(pos2(sx + 3.0, cy), 3.2, color);
+            sx += 13.0;
+            widgets::label(&p, pos2(sx, cy), &text, fonts::ui(12.0), color, 320.0);
         }
 
         let close = Rect::from_min_size(
@@ -812,7 +825,9 @@ impl App {
             let font = fonts::mono((self.settings.font_size - 1.0).max(10.0));
             let row_h = (font.size * 1.5).round();
             let n = self.runner.lines.len();
-            let err = widgets::lerp_color(t.label, t.red, 0.78);
+            // Anything on standard error that is not recognised stays warm,
+            // but quieter than a real error.
+            let stderr = widgets::lerp_color(t.label, t.red, 0.5);
             if n == 0 {
                 widgets::text(
                     &p,
@@ -831,16 +846,26 @@ impl App {
                     ui.style_mut().interaction.selectable_labels = true;
                     for i in range {
                         let line = &self.runner.lines[i];
-                        let color = match line.stream {
-                            Stream::Out => t.label,
-                            Stream::Err => err,
-                            Stream::Note => t.label3,
-                        };
-                        let link = if line.stream == Stream::Err {
+                        let tone = tone::tone(line.stream, &line.text);
+                        let link = if tone == Tone::Link {
                             parse_trace(&line.text)
                         } else {
                             None
                         };
+                        let color = match tone {
+                            Tone::Plain | Tone::Source => t.label,
+                            Tone::Dim => t.label3,
+                            Tone::TraceHead => t.label2,
+                            // Blue only where a click goes somewhere.
+                            Tone::Link if link.is_some() => t.accent,
+                            Tone::Link => t.label2,
+                            Tone::Caret | Tone::Warning => t.yellow,
+                            Tone::Error => t.red,
+                            Tone::Stderr => stderr,
+                        };
+                        // The line that says what went wrong gets a wash of
+                        // its colour, so it can be found in a long traceback.
+                        let wash = matches!(tone, Tone::Error | Tone::Warning);
                         ui.allocate_ui_with_layout(
                             vec2(ui.available_width(), row_h),
                             Layout::left_to_right(Align::Center),
@@ -860,7 +885,22 @@ impl App {
                                     },
                                     ..Default::default()
                                 };
+                                // A little room on the left, so a washed
+                                // line's text does not touch the wash's edge.
+                                ui.add_space(6.0);
+                                if wash {
+                                    ui.painter().rect_filled(
+                                        ui.max_rect(),
+                                        CornerRadius::from(4.0),
+                                        color.gamma_multiply(0.11),
+                                    );
+                                }
                                 let mut job = egui::text::LayoutJob::default();
+                                let named = if wash {
+                                    tone::exception_name(text)
+                                } else {
+                                    None
+                                };
                                 match line
                                     .echo
                                     .filter(|e| *e <= text.len() && text.is_char_boundary(*e))
@@ -874,6 +914,13 @@ impl App {
                                         let lead = text.len() - text.trim_start().len();
                                         job.append(&text[..lead], 0.0, fmt(color, false));
                                         job.append(&text[lead..], 0.0, fmt(color, true));
+                                    }
+                                    // "ValueError: bad input": the name in
+                                    // colour, what it says in plain text.
+                                    None if named.is_some() => {
+                                        let n = named.unwrap_or(0);
+                                        job.append(&text[..n], 0.0, fmt(color, false));
+                                        job.append(&text[n..], 0.0, fmt(t.label, false));
                                     }
                                     None => job.append(text, 0.0, fmt(color, false)),
                                 }
@@ -1186,7 +1233,8 @@ impl App {
         };
         let font = fonts::ui(11.5);
         let w1 = widgets::text_width(&p, &pos, font.clone());
-        let w2 = widgets::text_width(&p, &py, font.clone());
+        let mark = if self.python.is_some() { 11.0 } else { 0.0 };
+        let w2 = widgets::text_width(&p, &py, font.clone()) + mark;
         let h = 26.0;
         let total = 12.0 + w1 + 12.0 + 1.0 + 12.0 + w2 + 12.0;
         let rect = Rect::from_min_size(
@@ -1238,9 +1286,12 @@ impl App {
             font.clone(),
             c1,
         );
+        if mark > 0.0 {
+            p.circle_filled(pos2(seg2.left() + 15.0, cy), 3.0, t.yellow);
+        }
         widgets::text(
             &p,
-            pos2(seg2.left() + 12.0, cy),
+            pos2(seg2.left() + 12.0 + mark, cy),
             Align2::LEFT_CENTER,
             &py,
             font,
