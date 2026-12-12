@@ -1447,6 +1447,7 @@ impl App {
         let py = if !is_python {
             match (b.lang.label(), b.colouring) {
                 ("", Colouring::Grammar(grammar)) => grammar.name().to_string(),
+                ("", Colouring::Conf(flavour)) => flavour.label().to_string(),
                 ("", _) => "Plain Text".to_string(),
                 (label, _) => label.to_string(),
             }

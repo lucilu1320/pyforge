@@ -135,8 +135,11 @@ Stoke is built for Python and also works in six other languages:
 | JSON | yes | not run |
 
 Many other kinds of file are coloured as well, YAML, JavaScript and Makefiles
-among them, without being run. The status pill at the bottom right names the
-language of the file in front.
+among them, without being run. So are the small settings files a project
+keeps beside its code: `.env`, `.gitignore` and `.gitattributes`,
+`pyproject.toml` and other TOML, `.ini` and `.cfg` files, `requirements.txt`
+and a `Dockerfile`. The status pill at the bottom right names the language of
+the file in front.
 
 Stoke runs a file with the tools already on your machine and installs none
 itself. When one is missing, the output pane says which, and how to get it on

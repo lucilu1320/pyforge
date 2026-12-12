@@ -203,6 +203,7 @@ fn code_block(ui: &mut Ui, t: &Theme, font: &FontId, code: &str, word: &str, how
             // A block that is too slow keeps the colours it got in its own
             // time, and is plain from there to its end.
             Colouring::Grammar(grammar) => grammar::spans_within(grammar, code, PER_BLOCK).0,
+            Colouring::Conf(flavour) => crate::conf::lex(flavour, code),
             Colouring::Plain => Vec::new(),
         };
         let format = |tok| TextFormat {
@@ -356,7 +357,10 @@ pub fn show(
                             .filter_map(|word| {
                                 let how = match word.to_ascii_lowercase().as_str() {
                                     "python" | "py" => Colouring::Python,
-                                    other => Colouring::Grammar(grammar::for_fence(other)?),
+                                    other => match crate::conf::Flavour::of_fence(other) {
+                                        Some(flavour) => Colouring::Conf(flavour),
+                                        None => Colouring::Grammar(grammar::for_fence(other)?),
+                                    },
                                 };
                                 let (theme, font, name) = (t, mono.clone(), word.clone());
                                 let draw = move |ui: &mut Ui, code: String| {

@@ -163,6 +163,13 @@ slow as possible is coloured in about 50 seconds, and no call along the way
 took more than 60 ms; before the limit, opening it froze the window for
 minutes. Code blocks in the reading view share 24 ms a frame in the same way.
 
+`src/conf.rs` colours the small settings files a project keeps beside its
+code: `.env`, `.gitignore`, TOML, INI, `requirements.txt`, a `Dockerfile`. The
+bundled grammars know none of them. They are all read a line at a time, so
+this is a short tokenizer written by hand, as the Python one is, and like it
+its spans cover the text with no gaps whatever the text holds. A file's name
+picks the flavour.
+
 `src/lang.rs` decides which language a file is in, from its name or its `#!`
 line, and with that how typing behaves and how it is run.
 
@@ -383,6 +390,7 @@ the strip has no height there.
 | `src/text_ops.rs` | Pure editing operations, with tests |
 | `src/lexer.rs` | Python tokenizer, with tests |
 | `src/grammar.rs` | Colours for every other language |
+| `src/conf.rs` | Colours for settings files: `.env`, `.gitignore`, TOML, INI |
 | `src/lang.rs` | Which language a file is in |
 | `src/run.rs` | How each language is run |
 | `src/install.rs` | What to say when a language's tools are missing |

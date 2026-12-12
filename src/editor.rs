@@ -182,13 +182,21 @@ impl Buffer {
         } else {
             Lang::of(&self.title, first_line)
         };
-        self.colouring = match self.lang {
-            Lang::Python => Colouring::Python,
+        // A small settings file, which no grammar knows and Stoke colours
+        // with a tokenizer of its own.
+        let settings = crate::conf::Flavour::of(&self.title)
+            .filter(|_| self.lang == Lang::Other && !self.prose && !self.table);
+        self.colouring = match (self.lang, settings) {
+            (Lang::Python, _) => Colouring::Python,
+            (_, Some(flavour)) => Colouring::Conf(flavour),
             _ => grammar::for_file(&self.title, first_line)
                 .map_or(Colouring::Plain, Colouring::Grammar),
         };
         self.rules = ops::Rules {
-            comment: lang::comment_marker(&self.title, self.lang),
+            // Every one of those settings files takes `#` for a note.
+            comment: settings
+                .map(|_| "#")
+                .or_else(|| lang::comment_marker(&self.title, self.lang)),
             colon_blocks: self.lang == Lang::Python,
         };
     }
@@ -853,6 +861,34 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_files_get_colours_and_a_comment_mark_of_their_own() {
+        use crate::conf::Flavour;
+        let dir = std::env::temp_dir().join(format!("stoke-conf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, flavour) in [
+            (".env", Flavour::Env),
+            (".gitignore", Flavour::Paths),
+            ("pyproject.toml", Flavour::Toml),
+            ("setup.cfg", Flavour::Ini),
+            ("requirements.txt", Flavour::Requirements),
+            ("Dockerfile", Flavour::Docker),
+            ("Cargo.lock", Flavour::Toml),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, "# note\n").unwrap();
+            let b = Buffer::open(1, &path).unwrap();
+            assert!(
+                matches!(b.colouring, Colouring::Conf(f) if f == flavour),
+                "{name}"
+            );
+            // They are edited, not read like prose, and `#` comments a line.
+            assert!(!b.prose && !b.reading, "{name}");
+            assert_eq!(b.rules.comment, Some("#"), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_csv_file_opens_as_a_table() {

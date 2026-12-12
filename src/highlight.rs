@@ -25,6 +25,8 @@ pub enum Colouring {
     /// By a grammar, for every other language that has one.
     Grammar(Grammar),
     /// Not at all.
+    /// By the tokenizer for small settings files (`src/conf.rs`).
+    Conf(crate::conf::Flavour),
     Plain,
 }
 
@@ -35,6 +37,7 @@ impl Colouring {
             Colouring::Python => 0,
             Colouring::Grammar(_) => 1,
             Colouring::Plain => 2,
+            Colouring::Conf(_) => 3,
         }
     }
 }
@@ -99,6 +102,10 @@ impl Highlighter {
             Colouring::Grammar(grammar) => {
                 self.spans = self.colourer.spans_within(grammar, text, budget);
                 self.unfinished = self.colourer.unfinished();
+                self.brackets = lexer::code_brackets(&self.spans, text);
+            }
+            Colouring::Conf(flavour) => {
+                self.spans = crate::conf::lex(flavour, text);
                 self.brackets = lexer::code_brackets(&self.spans, text);
             }
             Colouring::Plain => {
