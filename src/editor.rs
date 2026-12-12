@@ -50,6 +50,9 @@ pub struct Buffer {
     /// The table read from the text, and the hash of the text it was read
     /// from, kept between frames.
     pub sheet: Option<(u64, crate::table::Table)>,
+    /// The workbook this tab shows, if it shows one. Such a tab has no text
+    /// of its own: the file is looked at and never written.
+    pub book: Option<crate::book::Book>,
     pub hl: Highlighter,
     saved_hash: u64,
     /// Selection as (anchor, head) char offsets, refreshed every frame.
@@ -89,6 +92,7 @@ impl Buffer {
             reading: false,
             table: false,
             sheet: None,
+            book: None,
             hl: Highlighter::default(),
             saved_hash: 0,
             sel: (0, 0),
@@ -142,7 +146,25 @@ impl Buffer {
         Ok(b)
     }
 
+    /// A tab for a workbook, which `book` is reading or has read.
+    pub fn open_book(serial: u64, path: &Path, book: crate::book::Book) -> Self {
+        let mut b = Self::untitled(serial, 1);
+        b.title = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "workbook".into());
+        b.path = Some(path.to_path_buf());
+        b.classify();
+        b.book = Some(book);
+        b
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
+        // A workbook's tab holds none of the workbook. Writing the tab's
+        // text would put nothing where the workbook was.
+        if self.book.is_some() {
+            return Err("a workbook is shown here, not edited".into());
+        }
         let Some(path) = self.path.clone() else {
             return Err("no file name".into());
         };
@@ -861,6 +883,33 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workbook_is_looked_at_and_never_written() {
+        // Work on a copy: this test is about not destroying the file.
+        let dir = std::env::temp_dir().join(format!("stoke-book-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.xlsx");
+        let original = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sample.xlsx");
+        std::fs::copy(&original, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        let book = crate::book::Book::failed("not read in this test");
+        let mut b = Buffer::open_book(1, &path, book);
+        assert!(b.book.is_some());
+        assert_eq!(b.title, "sample.xlsx");
+        // Nothing of the editor applies to it.
+        assert!(b.text.is_empty() && !b.dirty && !b.prose && !b.table);
+
+        // The tab holds no text. Saving it like any other tab would write
+        // that nothing over the workbook.
+        assert!(b.save().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn settings_files_get_colours_and_a_comment_mark_of_their_own() {

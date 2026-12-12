@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod book;
 mod conf;
 mod editor;
 mod explorer;
@@ -16,6 +17,7 @@ mod lang;
 mod lexer;
 mod logo;
 mod motion;
+mod office;
 mod open_files;
 mod overlays;
 mod pictures;
@@ -30,6 +32,20 @@ mod tone;
 mod widgets;
 
 fn main() -> eframe::Result<()> {
+    // Started by a Stoke window to read a workbook for it: do that, write the
+    // answer and end. No window is made. See `src/book.rs`.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|flag| flag == book::HELPER_FLAG) {
+        use std::io::Write;
+        let file = args.next().map(std::path::PathBuf::from);
+        let (code, out, why) = book::answer(file.as_deref());
+        let _ = std::io::stdout().write_all(&out);
+        if !why.is_empty() {
+            eprintln!("{why}");
+        }
+        std::process::exit(code);
+    }
+
     // `stoke script.py` or `stoke some/folder`
     let open = std::env::args_os().nth(1).map(|a| {
         let p = std::path::PathBuf::from(a);

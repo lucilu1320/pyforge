@@ -90,6 +90,8 @@ pub struct Table {
     starts: Vec<usize>,
     /// Where the last row ends.
     end: usize,
+    /// How many rows at the top are headings and not data.
+    first: usize,
     delimiter: u8,
     /// The header's cells, one for each column shown.
     pub header: Vec<String>,
@@ -105,15 +107,57 @@ pub struct Table {
     seen: RefCell<HashMap<usize, Vec<String>>>,
 }
 
+/// The letters a spreadsheet heads a column with: A to Z, then AA, AB and on.
+pub fn letters(column: usize) -> String {
+    // Not quite counting in base 26: there is no zero, so after Z comes AA.
+    let mut name = Vec::new();
+    let mut left = column + 1;
+    while left > 0 {
+        left -= 1;
+        name.push(b'A' + (left % 26) as u8);
+        left /= 26;
+    }
+    name.reverse();
+    String::from_utf8(name).unwrap_or_default()
+}
+
 impl Table {
+    /// Reads one sheet of a workbook, handed over as comma-separated text.
+    /// A sheet has no heading row of its own: its columns are headed by
+    /// letters and every row counts, numbered as the spreadsheet numbers them.
+    pub fn read_sheet(text: &str) -> Table {
+        Table::build(text, 0, b',', 0)
+    }
+
+    /// How large the table is, in words: "2 rows  ·  3 columns".
+    pub fn size(&self) -> String {
+        if self.starts.is_empty() {
+            return "Empty".to_string();
+        }
+        let counted = |n: usize, one: &str| {
+            let s = if n == 1 { "" } else { "s" };
+            format!("{} {one}{s}", crate::reader::grouped(n))
+        };
+        format!(
+            "{}  ·  {}",
+            counted(self.rows(), "row"),
+            counted(self.columns, "column")
+        )
+    }
+
     /// Reads the table in `text`. `name` is the file's name, which says how
     /// the values are separated when its ending does.
     pub fn read(name: &str, text: &str) -> Table {
         // Some programs start a file with a mark that says it is Unicode.
         let body = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let skipped = text.len() - body.len();
-        let delimiter = delimiter(name, body);
+        Table::build(text, text.len() - body.len(), delimiter(name, body), 1)
+    }
 
+    /// Reads the rows of `text` from byte `skipped` on. `first` is how many
+    /// rows at the top are headings and not data: one in a CSV file, none in
+    /// a sheet, whose columns are headed by letters.
+    fn build(text: &str, skipped: usize, delimiter: u8, first: usize) -> Table {
+        let body = &text[skipped..];
         let mut starts = Vec::new();
         let mut columns = 0;
         let mut header: Vec<String> = Vec::new();
@@ -140,8 +184,11 @@ impl Table {
             for (column, cell) in record.iter().take(MAX_COLUMNS).enumerate() {
                 let cell = clip(cell);
                 widths[column] = widths[column].max(cell.chars().count());
-                if index == 0 {
+                if index < first {
                     header.push(cell);
+                } else if index == 0 {
+                    // The top row of a sheet is most often headings, so it
+                    // does not say whether its column holds numbers.
                 } else if !cell.trim().is_empty() {
                     if is_number(&cell) {
                         numbers[column].0 = true;
@@ -153,12 +200,16 @@ impl Table {
         }
         // Every column shown has a heading, if only an empty one.
         let shown = columns.min(MAX_COLUMNS);
+        if first == 0 {
+            header = (0..shown).map(letters).collect();
+        }
         header.resize(shown, String::new());
         widths.resize(shown, 0);
         numbers.resize(shown, (false, false));
         Table {
             starts,
             end: text.len(),
+            first,
             delimiter,
             header,
             columns,
@@ -173,7 +224,7 @@ impl Table {
 
     /// How many rows there are below the header.
     pub fn rows(&self) -> usize {
-        self.starts.len().saturating_sub(1)
+        self.starts.len().saturating_sub(self.first)
     }
 
     /// The cells of one row below the header, counted from 0. `text` is the
@@ -182,10 +233,14 @@ impl Table {
         if let Some(cells) = self.seen.borrow().get(&index) {
             return cells.clone();
         }
-        let Some(&from) = self.starts.get(index + 1) else {
+        let Some(&from) = self.starts.get(index + self.first) else {
             return Vec::new();
         };
-        let to = self.starts.get(index + 2).copied().unwrap_or(self.end);
+        let to = self
+            .starts
+            .get(index + self.first + 1)
+            .copied()
+            .unwrap_or(self.end);
         // Text that has changed since the table was read may no longer line
         // up with it. Then the row is empty until the table is read again.
         let Some(line) = text.as_bytes().get(from..to) else {
@@ -207,25 +262,18 @@ impl Table {
     /// The line of `text`, counted from 1, that a row below the header
     /// starts on. Not simply the row's number: a cell can hold line breaks.
     pub fn line_of(&self, text: &str, index: usize) -> usize {
-        let start = self.starts.get(index + 1).copied().unwrap_or(self.end);
+        let start = self
+            .starts
+            .get(index + self.first)
+            .copied()
+            .unwrap_or(self.end);
         let before = text.as_bytes().get(..start).unwrap_or(text.as_bytes());
         before.iter().filter(|b| **b == b'\n').count() + 1
     }
 
     /// One line saying what the file is and how large, for above the table.
     pub fn summary(&self) -> String {
-        if self.starts.is_empty() {
-            return "Table  ·  Empty".to_string();
-        }
-        let counted = |n: usize, one: &str| {
-            let s = if n == 1 { "" } else { "s" };
-            format!("{} {one}{s}", crate::reader::grouped(n))
-        };
-        format!(
-            "Table  ·  {}  ·  {}",
-            counted(self.rows(), "row"),
-            counted(self.columns, "column")
-        )
+        format!("Table  ·  {}", self.size())
     }
 }
 
@@ -278,6 +326,45 @@ mod tests {
         assert_eq!(table.row("", 1), ["3", "4"]);
         // A row not read before still has to.
         assert!(table.row("", 0).is_empty());
+    }
+
+    #[test]
+    fn columns_are_lettered_as_a_spreadsheet_letters_them() {
+        for (column, name) in [
+            (0, "A"),
+            (1, "B"),
+            (25, "Z"),
+            (26, "AA"),
+            (27, "AB"),
+            (51, "AZ"),
+            (52, "BA"),
+            (701, "ZZ"),
+            (702, "AAA"),
+        ] {
+            assert_eq!(letters(column), name, "column {column}");
+        }
+    }
+
+    #[test]
+    fn a_sheet_keeps_every_row_and_heads_its_columns_with_letters() {
+        let text = "name,qty\nnut,3\n,\nrod,12\n";
+        let sheet = Table::read_sheet(text);
+        assert_eq!(sheet.header, ["A", "B"]);
+        // The first row is a row like any other, and is row 1.
+        assert_eq!(sheet.rows(), 4);
+        assert_eq!(sheet.row(text, 0), ["name", "qty"]);
+        assert_eq!(sheet.row(text, 1), ["nut", "3"]);
+        assert_eq!(sheet.row(text, 2), ["", ""]);
+        assert_eq!(sheet.row(text, 3), ["rod", "12"]);
+        assert!(sheet.row(text, 4).is_empty());
+        assert_eq!(sheet.size(), "4 rows  ·  2 columns");
+        // A column is numbers if all but its first cell are: that one is
+        // most often a heading.
+        assert_eq!(sheet.numeric, [false, true]);
+        // A sheet is always separated by commas, whatever its cells hold.
+        let semis = "a;b;c,1\n";
+        assert_eq!(Table::read_sheet(semis).row(semis, 0), ["a;b;c", "1"]);
+        assert_eq!(Table::read_sheet("").size(), "Empty");
     }
 
     #[test]

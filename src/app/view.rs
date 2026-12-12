@@ -281,7 +281,16 @@ impl App {
             if covered {
                 self.tabs[i].want_focus = false;
             }
-            if self.tabs[i].reading && self.tabs[i].table {
+            if self.tabs[i].book.is_some() {
+                crate::grid::show_book(
+                    ui,
+                    &self.env,
+                    &mut self.tabs[i],
+                    editor_rect,
+                    TOP_INSET,
+                    self.settings.font_size,
+                );
+            } else if self.tabs[i].reading && self.tabs[i].table {
                 let row = crate::grid::show(
                     ui,
                     &self.env,
@@ -407,9 +416,13 @@ impl App {
         let running = self.runner.running;
         // A table is looked at or edited, as prose is read or edited.
         let (prose, reading, table) = match self.tabs.get(self.active) {
+            // A workbook has nothing to run or edit either. Its button hands
+            // it to the app that can change it.
+            Some(b) if b.book.is_some() => (true, true, false),
             Some(b) if !running => (b.prose || b.table, b.reading, b.table),
             _ => (false, false, false),
         };
+        let book = self.tabs.get(self.active).is_some_and(|b| b.book.is_some());
         let k = motion::spring(
             &ctx,
             Id::unique("run.k"),
@@ -420,7 +433,14 @@ impl App {
         let run_w = motion::spring(
             &ctx,
             Id::unique("run.w"),
-            if running { 86.0 } else { 78.0 },
+            // Wide enough for what the button says.
+            if book {
+                116.0
+            } else if running {
+                86.0
+            } else {
+                78.0
+            },
             motion::FLUID,
         );
         let run = Rect::from_min_max(
@@ -443,6 +463,7 @@ impl App {
             };
             self.env.material(&p, r, r.height() * 0.5, material, 1.0, h);
             let (label, action) = match (prose, reading, running) {
+                (true, true, _) if book => ("Open in App", Action::OpenOutside),
                 (true, true, _) => ("Edit", Action::ToggleReading),
                 (true, false, _) if table => ("Table", Action::ToggleReading),
                 (true, false, _) => ("Read", Action::ToggleReading),

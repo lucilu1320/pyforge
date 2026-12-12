@@ -187,6 +187,13 @@ where it is changed, and **Table** goes back. Double-clicking a row opens the
 text at that row. The separator is a comma, semicolon, tab or bar, whichever
 the first row uses most.
 
+An Excel workbook (`.xlsx`, `.xlsm`) opens to be looked at: a tab for each
+sheet, columns headed A, B, C and rows numbered as the spreadsheet numbers
+them. Hidden sheets are shown and marked. Stoke does not change workbooks:
+**Open in App** in the toolbar hands the file to your spreadsheet program. Up
+to 200,000 rows and 200 columns of a sheet are shown, and the sheet says so
+when part of it is left out.
+
 **Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
 palette (`Ctrl+Shift+P`) lists every action.
 

@@ -27,6 +27,7 @@ const DOC_NAMES: &[&str] = &[
 ];
 const CONFIG_EXT: &[&str] = &[
     "toml", "yaml", "yml", "json", "ini", "cfg", "conf", "env", "lock", "xml", "csv", "tsv",
+    "xlsx", "xlsm",
 ];
 const CONFIG_NAMES: &[&str] = &["dockerfile", "makefile", "procfile", "pipfile"];
 const CODE_EXT: &[&str] = &[

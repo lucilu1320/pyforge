@@ -83,6 +83,8 @@ pub enum Action {
     ZoomReset,
     PickInterpreter,
     ToggleReading,
+    /// Opens the file in front in the app the system uses for its kind.
+    OpenOutside,
     SetInterpreter(PathBuf),
     TrustFolder(PathBuf),
     NewFilePrompt(PathBuf),
@@ -228,6 +230,53 @@ fn jump_target(line: &str, ran_in: Option<&Path>) -> Option<(PathBuf, usize)> {
         ran_in?.join(path)
     };
     path.is_file().then_some((path, at.line))
+}
+
+/// The file that is really handed over when `path` is opened in another
+/// app, or why it is not.
+fn outside_target(path: &Path) -> Result<PathBuf, String> {
+    // Only a full path: one starting with `-` would be read as an option.
+    if !path.is_absolute() {
+        return Err("the file has no full path".to_string());
+    }
+    // Where the file really is. A name in a folder someone else made can be
+    // a link to something quite different, and the system opens what a link
+    // points at: it runs it, if that is a program.
+    let real = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    if !real.is_file() || !crate::office::is_workbook(&name) {
+        return Err("it is not a workbook".to_string());
+    }
+    Ok(real)
+}
+
+/// Hands a file to the app the system opens its kind with: a workbook to
+/// the spreadsheet program, say, where it can be changed.
+fn open_outside(path: &Path) -> Result<(), String> {
+    let real = outside_target(path)?;
+    // Windows writes a file's real place in a form its own file manager
+    // does not take, and links are rare there: it is given the path as is.
+    let target = if cfg!(windows) { path } else { real.as_path() };
+    let opener = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(opener)
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // It ends as soon as it has passed the file on. Wait for that off to
+    // one side, so that it is not left behind as a finished process.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 /// Where a finished line of a tool's output points. The disk is asked once
@@ -454,7 +503,19 @@ impl App {
             return;
         }
         let serial = self.next_serial();
-        match Buffer::open(serial, path) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // A workbook is not text. A helper process reads it, and its tab
+        // shows the sheets when they arrive.
+        let opened = if crate::office::is_workbook(&name) {
+            Ok(Buffer::open_book(
+                serial,
+                path,
+                crate::book::Book::open(path),
+            ))
+        } else {
+            Buffer::open(serial, path)
+        };
+        match opened {
             Ok(b) => {
                 // Replace a pristine "Untitled" tab instead of piling up tabs.
                 if let Some(cur) = self.tabs.get(self.active)
@@ -643,6 +704,24 @@ impl App {
     }
 
     fn perform(&mut self, ctx: &Context, action: Action) {
+        // A workbook is shown, not edited, and its tab has no text. Nothing
+        // that saves, runs or searches a tab's text applies to it.
+        let on_a_workbook = self.tabs.get(self.active).is_some_and(|b| b.book.is_some());
+        if on_a_workbook
+            && matches!(
+                action,
+                Action::Save
+                    | Action::SaveAs
+                    | Action::Run
+                    | Action::Find
+                    | Action::Replace
+                    | Action::ToggleReading
+                    | Action::GotoLinePrompt
+                    | Action::GotoLine(_)
+            )
+        {
+            return;
+        }
         match action {
             Action::NewFile => self.new_file(),
             Action::OpenFileDialog => {
@@ -919,6 +998,14 @@ impl App {
                 self.settings.reduce_motion = !self.settings.reduce_motion;
                 motion::set_reduced(ctx, self.settings.reduce_motion);
                 self.persist();
+            }
+            Action::OpenOutside => {
+                let path = self.tabs.get(self.active).and_then(|b| b.path.clone());
+                if let Some(path) = path
+                    && let Err(why) = open_outside(&path)
+                {
+                    self.toast(format!("Couldn’t open it in another app: {why}"), true);
+                }
             }
             Action::ToggleReading => {
                 // Only prose has a reading view, and only a table a table
@@ -1267,6 +1354,37 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_real_workbook_is_handed_to_another_app() {
+        let dir = std::env::temp_dir().join(format!("stoke-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.xlsx")).unwrap();
+        let real = dir.join("real.xlsx");
+        std::fs::write(&real, "").unwrap();
+        let payload = dir.join("payload");
+        std::fs::write(&payload, "#!/bin/sh\necho run\n").unwrap();
+        // What a cloned repository can hold: a name that says workbook,
+        // pointing at a program. The system would run what it points at.
+        let disguised = dir.join("report.xlsx");
+        std::os::unix::fs::symlink(&payload, &disguised).unwrap();
+        let alias = dir.join("alias.xlsx");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let real_place = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(outside_target(&real), Ok(real_place.clone()));
+        // A link to a workbook is followed, and the workbook itself is what
+        // is handed over.
+        assert_eq!(outside_target(&alias), Ok(real_place));
+        assert!(outside_target(&disguised).is_err());
+        assert!(outside_target(&payload).is_err());
+        assert!(outside_target(&dir.join("folder.xlsx")).is_err());
+        assert!(outside_target(&dir.join("gone.xlsx")).is_err());
+        assert!(outside_target(Path::new("real.xlsx")).is_err());
+        assert!(outside_target(Path::new("-a.xlsx")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn where_a_line_of_output_points_is_looked_up_once() {

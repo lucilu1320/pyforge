@@ -358,6 +358,43 @@ which hold numbers.
 A file cannot make the table arbitrarily wide or a cell arbitrarily long: 200
 columns are shown, and 300 characters of a cell.
 
+## Workbooks
+
+An Excel workbook is shown and never changed. A library that writes the
+format keeps only the parts of a file it understands, so saving through one
+could quietly drop a chart, a macro or a format. Stoke leaves the file alone,
+and a workbook's tab refuses to be saved: the tab holds no text, and writing
+that nothing would empty the file.
+
+A workbook is a zip of XML, and one can be built to cost far more time and
+memory to read than its size suggests. So the window never reads one itself.
+It starts a second copy of Stoke with `--read-workbook <file>`
+(`src/book.rs`). That helper reads the file (`src/office.rs`), writes the
+sheets to its output and ends. The window waits on another thread and stops
+the helper if it runs for more than 10 seconds, uses more than 1 GB, or
+writes more than it is allowed to. macOS will not hold a process to a memory
+limit, so the helper is weighed from outside with `ps` while it runs; on
+Windows only the time and output limits apply. A workbook built to do harm
+can at worst make its own tab say that it could not be read.
+
+The helper takes a sheet's cells one at a time (`calamine`'s cell reader) and
+never lays a sheet out whole: two cells a million rows apart would make that
+17 thousand million cells. Each sheet becomes comma-separated text, cut off at
+200,000 rows, 200 columns, 24 MB a sheet and 64 MB a workbook. The window
+draws that text with the table view it has for CSV. Only `.xlsx` and `.xlsm`
+are read: the older formats can only be read whole.
+
+What the helper sends is not taken on trust either, since it has been reading
+a file that may have been made to mislead it. A sheet's name is cut to 100
+characters on one line, by the helper and again by the window: a name is
+drawn on a tab every frame, and one a megabyte long would cost the window
+hundreds of megabytes to lay out.
+
+**Open in App** hands the workbook to the system's own program for it. First
+it finds where the file really is and checks that this is a regular file with
+a workbook's name: a name in a cloned folder can be a link to a program, and
+the system runs what a link points at.
+
 ## Title bar
 
 On macOS the system's title bar is made see-through and its text is hidden.
@@ -396,7 +433,9 @@ the strip has no height there.
 | `src/install.rs` | What to say when a language's tools are missing |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
 | `src/table.rs` | A CSV file read as rows and cells |
-| `src/grid.rs` | The table view |
+| `src/grid.rs` | The table view, for CSV files and for workbooks |
+| `src/office.rs` | Reads a workbook's sheets, in the helper process |
+| `src/book.rs` | Runs the helper within limits; a workbook open in a tab |
 | `src/reader.rs` | The reading view for Markdown and text |
 | `src/pictures.rs` | Loads a document's pictures, from its folder only |
 | `src/kind.rs` | Kinds of file, for icons and colours |

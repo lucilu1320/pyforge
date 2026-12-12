@@ -57,13 +57,13 @@ pub struct Runner {
 }
 
 #[cfg(windows)]
-fn hide_console(cmd: &mut Command) {
+pub(crate) fn hide_console(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 #[cfg(not(windows))]
-fn hide_console(_cmd: &mut Command) {}
+pub(crate) fn hide_console(_cmd: &mut Command) {}
 
 impl Runner {
     pub fn clear(&mut self) {
@@ -448,18 +448,18 @@ pub fn project_venv(root: &Path) -> Option<PathBuf> {
 /// Gives a program a process group of its own, so that it and everything it
 /// starts can be ended together.
 #[cfg(unix)]
-fn own_group(cmd: &mut Command) {
+pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
 }
 
 #[cfg(not(unix))]
-fn own_group(_cmd: &mut Command) {}
+pub(crate) fn own_group(_cmd: &mut Command) {}
 
 /// Ends a program and whatever it started: the command a shell script is in
 /// the middle of, a compiler's linker, a server it left running. Ending only
 /// the program itself would leave those behind with nothing to stop them.
-fn kill_tree(child: &mut Child) {
+pub(crate) fn kill_tree(child: &mut Child) {
     // Only while it is still running. Once it has been waited for, its
     // number may have been given to some other program.
     if !matches!(child.try_wait(), Ok(None)) {
