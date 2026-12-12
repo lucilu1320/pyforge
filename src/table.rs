@@ -36,7 +36,7 @@ fn delimiter(name: &str, text: &str) -> u8 {
     if matches!(ending(name).as_deref(), Some("tsv" | "tab")) {
         return b'\t';
     }
-    let candidates = [b',', b';', b'\t', b'|'];
+    let candidates = *b",;\t|";
     let mut counts = [0_usize; 4];
     let mut quoted = false;
     for byte in text.bytes() {
