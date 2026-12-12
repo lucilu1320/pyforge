@@ -523,7 +523,7 @@ mod tests {
         "# greet\nclass Greeter\n  def hello(name)\n    puts \"hi #{name}\"\n  end\nend\n";
     const SHELL: &str =
         "#!/bin/bash\n# deploy\nname=\"app\"\nif [ -f \"$name\" ]; then\n  echo \"found\"\nfi\n";
-    const JSON: &str = "{\n  \"name\": \"pyforge\",\n  \"count\": 3,\n  \"ok\": true\n}\n";
+    const JSON: &str = "{\n  \"name\": \"stoke\",\n  \"count\": 3,\n  \"ok\": true\n}\n";
 
     #[test]
     fn spans_cover_the_source_exactly() {
@@ -591,7 +591,7 @@ mod tests {
             ("a.sh", SHELL, "if", Tok::Keyword),
             ("a.sh", SHELL, "found", Tok::Str),
             ("a.json", JSON, "name", Tok::DefName),
-            ("a.json", JSON, "pyforge", Tok::Str),
+            ("a.json", JSON, "stoke", Tok::Str),
             ("a.json", JSON, "3", Tok::Number),
             ("a.json", JSON, "true", Tok::Keyword),
         ];

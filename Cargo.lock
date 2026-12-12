@@ -2044,21 +2044,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
-name = "pyforge"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "egui",
- "egui_commonmark",
- "egui_extras",
- "libc",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
- "syntect",
- "winit",
-]
-
-[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2423,6 +2408,21 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "stoke"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_commonmark",
+ "egui_extras",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "syntect",
+ "winit",
+]
 
 [[package]]
 name = "syn"

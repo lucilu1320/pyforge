@@ -20,7 +20,7 @@ use crate::theme::Theme;
 /// How a file's text is coloured.
 #[derive(Clone, Copy)]
 pub enum Colouring {
-    /// By PyForge's own Python tokenizer.
+    /// By Stoke's own Python tokenizer.
     Python,
     /// By a grammar, for every other language that has one.
     Grammar(Grammar),

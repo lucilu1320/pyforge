@@ -1,5 +1,5 @@
-//! Files the system asks PyForge to open: from the Finder (Open With, a
-//! double-click once PyForge is the default) or by dropping them on the Dock
+//! Files the system asks Stoke to open: from the Finder (Open With, a
+//! double-click once Stoke is the default) or by dropping them on the Dock
 //! icon. On macOS these arrive as a message to the application, not as
 //! command-line arguments, and can arrive before the window exists, so they
 //! wait here until the app takes them.
@@ -41,7 +41,7 @@ pub fn take() -> Vec<PathBuf> {
 }
 
 /// Listens for the system's request to open files. Must run after the event
-/// loop is made and before it runs: when PyForge is launched to open a file,
+/// loop is made and before it runs: when Stoke is launched to open a file,
 /// the request comes while the app is still starting up.
 #[cfg(target_os = "macos")]
 pub fn listen() {
@@ -59,7 +59,7 @@ mod macos {
 
     /// The class of winit's application delegate. winit sets its own delegate
     /// when the event loop is made and panics if it is replaced, and the class
-    /// has no method for opening files. So PyForge adds that one method to it.
+    /// has no method for opening files. So Stoke adds that one method to it.
     const WINIT_DELEGATE: &std::ffi::CStr = c"WinitApplicationDelegate";
 
     type OpenUrls = unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject, &NSArray<NSURL>);
@@ -79,7 +79,7 @@ mod macos {
     pub fn install() {
         // The class exists once the event loop has been made.
         let Some(class) = AnyClass::get(WINIT_DELEGATE) else {
-            eprintln!("pyforge: cannot receive files from the Finder: no {WINIT_DELEGATE:?} class");
+            eprintln!("stoke: cannot receive files from the Finder: no {WINIT_DELEGATE:?} class");
             return;
         };
         let f: OpenUrls = open_urls;
@@ -96,7 +96,7 @@ mod macos {
             )
         };
         if !added.as_bool() {
-            eprintln!("pyforge: cannot receive files from the Finder: winit already handles them");
+            eprintln!("stoke: cannot receive files from the Finder: winit already handles them");
         }
     }
 }

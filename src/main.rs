@@ -27,7 +27,7 @@ mod tone;
 mod widgets;
 
 fn main() -> eframe::Result<()> {
-    // `pyforge script.py` or `pyforge some/folder`
+    // `stoke script.py` or `stoke some/folder`
     let open = std::env::args_os().nth(1).map(|a| {
         let p = std::path::PathBuf::from(a);
         std::fs::canonicalize(&p).unwrap_or(p)
@@ -43,7 +43,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(app::APP_NAME)
-            .with_app_id("pyforge")
+            .with_app_id("stoke")
             .with_icon(icon)
             .with_inner_size([1180.0, 760.0 + widgets::TITLE_H])
             .with_min_inner_size([640.0, 420.0 + widgets::TITLE_H])
@@ -55,10 +55,10 @@ fn main() -> eframe::Result<()> {
             .with_title_shown(false),
         ..Default::default()
     };
-    // PyForge makes the event loop itself, rather than through
+    // Stoke makes the event loop itself, rather than through
     // `eframe::run_native`, so that it can start listening for files the
     // system asks it to open before the loop runs. A file opened from the
-    // Finder while PyForge is not yet running is asked for during start-up.
+    // Finder while Stoke is not yet running is asked for during start-up.
     let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
         .build()
         .map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;

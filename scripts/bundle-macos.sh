@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds PyForge.app, a macOS application you can double-click.
+# Builds Stoke.app, a macOS application you can double-click.
 #
-#     ./scripts/bundle-macos.sh             build target/PyForge.app
+#     ./scripts/bundle-macos.sh             build target/Stoke.app
 #     ./scripts/bundle-macos.sh --install   also copy it to /Applications
 #
 # Run it on a Mac, from anywhere inside the repository.
@@ -10,13 +10,13 @@ set -eu
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-app="target/PyForge.app"
+app="target/Stoke.app"
 
 cargo build --release
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/pyforge "$app/Contents/MacOS/pyforge"
+cp target/release/stoke "$app/Contents/MacOS/stoke"
 cp assets/icon.icns "$app/Contents/Resources/icon.icns"
 
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -25,13 +25,13 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>PyForge</string>
+    <string>Stoke</string>
     <key>CFBundleDisplayName</key>
-    <string>PyForge</string>
+    <string>Stoke</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.lucilu1320.pyforge</string>
+    <string>io.github.lucilu1320.stoke</string>
     <key>CFBundleExecutable</key>
-    <string>pyforge</string>
+    <string>stoke</string>
     <key>CFBundleIconFile</key>
     <string>icon</string>
     <key>CFBundlePackageType</key>
@@ -99,9 +99,9 @@ if command -v codesign >/dev/null 2>&1; then
 fi
 
 if [ "${1:-}" = "--install" ]; then
-    rm -rf /Applications/PyForge.app
+    rm -rf /Applications/Stoke.app
     cp -R "$app" /Applications/
-    echo "Installed /Applications/PyForge.app"
+    echo "Installed /Applications/Stoke.app"
 else
     echo "Built $app"
     echo "Open it with:  open $app"

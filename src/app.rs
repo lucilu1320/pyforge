@@ -30,7 +30,7 @@ use crate::widgets::{self, BAR_H, Btn, EDGE, Env, Material, TITLE_H, icon};
 
 mod view;
 
-pub const APP_NAME: &str = "PyForge";
+pub const APP_NAME: &str = "Stoke";
 
 #[derive(Clone)]
 pub enum Action {
@@ -147,7 +147,7 @@ pub struct App {
     was_focused: bool,
     /// Started just to look at files from outside the last project. While
     /// this lasts the saved session is left alone, so the project comes back
-    /// the next time PyForge is started on its own. Opening a folder ends it.
+    /// the next time Stoke is started on its own. Opening a folder ends it.
     visiting: bool,
     /// Whether the sidebar is showing during a visit. It starts hidden, and
     /// showing it does not change the saved setting.
@@ -204,7 +204,7 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Action)> {
     ]
 }
 
-/// Whether PyForge was started just to look at files, as opposed to carrying
+/// Whether Stoke was started just to look at files, as opposed to carrying
 /// on with a project. That is so when it is started with files to open, none
 /// of them a folder and none inside the folder that was open last time. A
 /// visit shows those files alone, and leaves the saved session as it was.
@@ -279,7 +279,7 @@ impl App {
             settings,
         };
 
-        // What PyForge was started to open: a path on the command line, and
+        // What Stoke was started to open: a path on the command line, and
         // files the system handed over at launch (a double-click in the
         // Finder, a drop on the Dock icon).
         let mut wanted: Vec<PathBuf> = open.into_iter().collect();
@@ -399,7 +399,7 @@ impl App {
         self.overlay = Overlay::Confirm(Confirm::new(
             "Use the Python in this folder?",
             &format!(
-                "“{folder}” has its own Python in “{env}”. Using it means running a program from this folder, so only use it if you trust where the folder came from. Otherwise PyForge keeps to the Python installed on this computer."
+                "“{folder}” has its own Python in “{env}”. Using it means running a program from this folder, so only use it if you trust where the folder came from. Otherwise Stoke keeps to the Python installed on this computer."
             ),
             vec![
                 ("Don’t Use".into(), Btn::Glass, vec![]),
@@ -497,7 +497,7 @@ impl App {
         }
     }
 
-    /// Opens the folder and the files that were open when PyForge was last
+    /// Opens the folder and the files that were open when Stoke was last
     /// used on a project, beside whatever is open now.
     fn resume_session(&mut self) {
         if let Some(p) = self.settings.project.clone().filter(|p| p.is_dir()) {
@@ -842,9 +842,7 @@ impl App {
                         first_line,
                         scratch: &|| {
                             crate::run::scratch_dir().map_err(|e| {
-                                format!(
-                                    "PyForge could not make its folder for built programs: {e}."
-                                )
+                                format!("Stoke could not make its folder for built programs: {e}.")
                             })
                         },
                     },
@@ -1257,7 +1255,7 @@ mod tests {
 
     #[test]
     fn opening_a_file_from_elsewhere_is_a_visit() {
-        let base = std::env::temp_dir().join(format!("pyforge-visit-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("stoke-visit-{}", std::process::id()));
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let inside = project.join("main.py");

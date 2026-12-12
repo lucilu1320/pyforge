@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="../assets/icon-256.png" width="64" height="64" alt="PyForge icon">
+  <img src="../assets/icon-256.png" width="64" height="64" alt="Stoke icon">
 </p>
 
 <h1 align="center">Design notes</h1>
 
-How PyForge is put together, and why. Read this before changing anything in
+How Stoke is put together, and why. Read this before changing anything in
 `src/glass.rs`, `src/widgets.rs` or `src/editor.rs`.
 
 ## Two layers
 
 Apple's guidance separates an app into a content layer and a layer of controls
-that floats above it. PyForge follows that split exactly.
+that floats above it. Stoke follows that split exactly.
 
 The content layer is the editor and the output pane. Both are opaque and plain:
 a background colour, text, and nothing else.
@@ -31,7 +31,7 @@ the developer note
 and the WWDC25 session
 [Get to know the new design system](https://developer.apple.com/videos/play/wwdc2025/356/).
 
-| Guideline | In PyForge |
+| Guideline | In Stoke |
 | --- | --- |
 | Keep glass out of the content layer. | The editor and output use flat colours. Only controls are glass. |
 | Let content scroll beneath controls, and use a scroll edge effect instead of a divider. | The editor runs to the top of the window. Code blurs and fades as it passes under the toolbar. No separator line sits between a bar and the content. |
@@ -190,9 +190,9 @@ waiting for it to exit, and probing for a Python interpreter.
 
 On macOS, a file opened with **Open With** or dropped on the Dock icon arrives
 as a message to the application, not as a command-line argument. When it
-launches PyForge, it arrives during start-up, before the window exists.
+launches Stoke, it arrives during start-up, before the window exists.
 
-eframe would normally make and run the event loop itself. PyForge makes it in
+eframe would normally make and run the event loop itself. Stoke makes it in
 `src/main.rs` instead, so that it can start listening first. winit, eframe's
 windowing layer, sets its own application delegate and stops the app if that
 delegate is replaced, and the delegate has no method for opening files. So
@@ -205,18 +205,18 @@ belongs to the folder that was open last time (`starts_as_a_visit` in
 `src/app.rs`). Someone who double-clicks a note in the Finder wants that note,
 not last week's project around it. So a visit shows those files alone, with the
 sidebar hidden, and neither restores the saved folder and tabs nor saves over
-them: starting PyForge by itself afterwards brings the project back as it was.
+them: starting Stoke by itself afterwards brings the project back as it was.
 Opening a folder ends a visit. So does **Reopen** in the sidebar, which brings
 back the saved folder and its tabs behind the file in front. A file from inside
 the last folder is not a visit: the project is restored and the file opens in
-it. A file opened while PyForge is already running becomes one more tab.
+it. A file opened while Stoke is already running becomes one more tab.
 
 The sidebar never shows a file under a folder it is not in. Open files from
 outside the folder, and every open file when there is no folder, are listed
 above the tree with the name of their own folder beside them.
 
 `scripts/bundle-macos.sh` declares Python scripts in `Info.plist`, with the
-rank "Alternate": PyForge is offered for them without becoming their default.
+rank "Alternate": Stoke is offered for them without becoming their default.
 
 ## Running programs
 
@@ -229,21 +229,21 @@ step, the user's own program, is given what they type.
 Tools are looked for by name on `PATH` and then in `~/.cargo/bin` and, on
 Unix, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`, because an
 app started from the Finder gets a `PATH` with none of those on it. Only a
-full path is searched. A relative one would mean the folder PyForge happens
+full path is searched. A relative one would mean the folder Stoke happens
 to be in, and on Windows `/usr/bin` would mean a folder at the root of the
 current drive, which any user of the machine may create.
 
 A C or C++ file is compiled with `-x c` or `-x c++`, so the language does not
 hang on how the file's ending is spelt. A header is not run at all.
 
-A compiled program is written to PyForge's cache folder in the user's home and
+A compiled program is written to Stoke's cache folder in the user's home and
 deleted when the run ends, also when the run is stopped while still compiling.
 The folder is made only when something is compiled, so a Python run does not
 depend on it. It is not written to the shared temporary folder,
 where another user of the machine could swap the file between the build and the
 run.
 
-PyForge runs a file with the tools already installed and installs none
+Stoke runs a file with the tools already installed and installs none
 itself. When one is missing, `src/install.rs` supplies two lines for the
 output pane: what is missing, and the usual way to get it on that system. The
 second line ends with the command or address itself, so that it can be
@@ -277,18 +277,18 @@ Prose (Markdown, text files, a `LICENSE`) opens to be read, not edited.
 centred column no wider than 760 pt, under a line that names the file and says
 how long it is. For a prose tab the toolbar's Run button becomes Edit or Read.
 
-Markdown is drawn by the `egui_commonmark` crate. Three things are PyForge's
+Markdown is drawn by the `egui_commonmark` crate. Three things are Stoke's
 own. Python code blocks are coloured by `src/lexer.rs`, so code looks the same
 in a document as in the editor. The app's theme forces a single text colour,
 which is lifted inside the page so that links and bold text can differ. And
 links do not go straight to the system: `reader::link_target` lets through
-web and mail addresses, opens a file beside the document in PyForge, and drops
+web and mail addresses, opens a file beside the document in Stoke, and drops
 everything else, because a `file:` or custom-scheme link could start another
 program.
 
 Pictures are read by `src/pictures.rs`, not by the toolkit's own file loader,
 which is left out of the build. That loader reads whatever path a document
-names, of any size, including a device such as `/dev/zero`. PyForge's reads
+names, of any size, including a device such as `/dev/zero`. Stoke's reads
 only an ordinary file of at most 16 MB whose real location, after following
 `..` and symbolic links, is inside the document's folder. Nothing is fetched
 from the web.
@@ -327,7 +327,7 @@ that prints the word "error" is left alone.
 ## Title bar
 
 On macOS the system's title bar is made see-through and its text is hidden.
-PyForge draws the icon and the window title in a strip of its own in the same
+Stoke draws the icon and the window title in a strip of its own in the same
 place. The window buttons stay the system's. The system's bar still lies over
 the strip and moves the window. Everything else is laid out below it.
 
@@ -374,6 +374,6 @@ the strip has no height there.
 | `src/motion.rs` | Springs |
 | `src/theme.rs` | Colours and material strengths |
 | `src/fonts.rs` | System font lookup |
-| `src/settings.rs` | Session file |
+| `src/settings.rs` | Session file, and carrying it over from the app's old name, PyForge |
 | `scripts/icon.py` | Draws the icon and exports it |
-| `scripts/bundle-macos.sh` | Builds `PyForge.app` |
+| `scripts/bundle-macos.sh` | Builds `Stoke.app` |

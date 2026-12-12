@@ -36,7 +36,7 @@ const BLOCK_RADIUS: f32 = 8.0;
 pub enum Link {
     /// A web or mail address, handed to the system's browser or mail app.
     Web(String),
-    /// A file beside the document, opened in PyForge.
+    /// A file beside the document, opened in Stoke.
     File(PathBuf),
     /// Nothing. A document is not allowed to start other programs, so any
     /// other kind of address is ignored, as is a link to a missing file.
@@ -369,7 +369,7 @@ pub fn show(
                         for (word, draw) in &blocks {
                             viewer = viewer.render_codeblock_fn(word.clone(), Some(draw.as_ref()));
                         }
-                        // Pictures go through PyForge's own loader, which
+                        // Pictures go through Stoke's own loader, which
                         // only reads files inside the document's folder.
                         if let Some(scheme) = folder.and_then(|f| pictures.scheme_for(f)) {
                             viewer = viewer.default_implicit_uri_scheme(scheme);
@@ -416,7 +416,7 @@ mod tests {
     use super::*;
 
     fn folder_with(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("pyforge-reader-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("stoke-reader-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         std::fs::write(dir.join(name), "x").unwrap();
         dir

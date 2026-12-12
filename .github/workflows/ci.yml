@@ -1,5 +1,5 @@
 # Runs the four checks from CONTRIBUTING.md on Linux, macOS and Windows.
-# The macOS job also builds PyForge.app.
+# The macOS job also builds Stoke.app.
 name: CI
 
 on:
@@ -48,6 +48,6 @@ jobs:
       - name: Build
         run: cargo build --release
 
-      - name: Build PyForge.app
+      - name: Build Stoke.app
         if: runner.os == 'macOS'
         run: ./scripts/bundle-macos.sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the PyForge icon and every export of it.
+"""Builds the Stoke icon and every export of it.
 
     python3 scripts/icon.py
 
@@ -72,7 +72,7 @@ def build_svg(half_h=164.0, reach=142.0, stroke=74.0, step=126.0) -> str:
         )
 
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {CANVAS} {CANVAS}" width="{CANVAS}" height="{CANVAS}">
-  <title>PyForge</title>
+  <title>Stoke</title>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#3A3A44"/>

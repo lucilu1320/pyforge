@@ -39,7 +39,7 @@ pub struct Request<'a> {
     pub python: Option<&'a Path>,
     /// The file's first line, where a script may name its interpreter.
     pub first_line: &'a str,
-    /// Makes the folder of PyForge's own where compiled programs are put.
+    /// Makes the folder of Stoke's own where compiled programs are put.
     /// Asked only when something is to be compiled.
     pub scratch: &'a dyn Fn() -> Result<PathBuf, String>,
 }
@@ -71,7 +71,7 @@ pub fn plan(
             temporary: false,
         }]
     };
-    // A source file compiled into PyForge's scratch folder, then run from
+    // A source file compiled into Stoke's scratch folder, then run from
     // the folder the source is in.
     let compile = |compiler: PathBuf, flags: &[&str]| -> Result<Vec<Step>, String> {
         let program = (request.scratch)()?.join(program_name(script));
@@ -145,8 +145,8 @@ pub fn plan(
                 None => compile(need(&["rustc"], Tool::Rust)?, &["--edition", "2021"]),
             }
         }
-        Lang::Json => Err("PyForge can't run JSON files.".to_string()),
-        Lang::Other => Err("PyForge doesn't know how to run this kind of file.".to_string()),
+        Lang::Json => Err("Stoke can't run JSON files.".to_string()),
+        Lang::Other => Err("Stoke doesn't know how to run this kind of file.".to_string()),
     }
 }
 
@@ -233,7 +233,7 @@ fn search_dirs(path: Option<OsString>, home: &Path) -> Vec<PathBuf> {
         .chain(usual.iter().filter(|_| cfg!(unix)).map(PathBuf::from))
         // Only a full path names one place. A relative one, such as `.` on
         // `PATH` or a home folder that could not be found, means "whatever
-        // folder PyForge happens to be in". On Windows `/usr/bin` means a
+        // folder Stoke happens to be in". On Windows `/usr/bin` means a
         // folder at the root of the current drive, which any user of the
         // machine may create. None of those may decide what gets run.
         .filter(|dir| dir.is_absolute())
@@ -322,7 +322,7 @@ mod tests {
         .unwrap();
 
         // With HOME unset the home folder comes out as ".", which must not
-        // put a `.cargo/bin` beside wherever PyForge was started.
+        // put a `.cargo/bin` beside wherever Stoke was started.
         let dirs = search_dirs(Some(path.clone()), Path::new("."));
         assert!(dirs.contains(&listed));
         assert!(dirs.iter().all(|dir| dir.is_absolute()), "{dirs:?}");
@@ -474,7 +474,7 @@ mod tests {
             let (compile, run) = (&steps[0], &steps[1]);
             let name = Path::new(script).file_name().unwrap().to_string_lossy();
 
-            // The compiler writes the program into PyForge's own folder.
+            // The compiler writes the program into Stoke's own folder.
             assert!(typed(compile).starts_with(build), "{}", typed(compile));
             assert_eq!(
                 compile.args.last().map(PathBuf::from),
@@ -483,7 +483,7 @@ mod tests {
             assert!(run.program.starts_with("/scratch"));
             assert_eq!(compile.note, Some(format!("Compiling {name}")));
             assert!(!compile.interactive);
-            // The built program is PyForge's to delete; the compiler is not.
+            // The built program is Stoke's to delete; the compiler is not.
             assert!(run.temporary && !compile.temporary);
 
             // Then the program runs beside its source, with the arguments.
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_rust_file_inside_a_cargo_project_is_run_by_cargo() {
-        let root = std::env::temp_dir().join(format!("pyforge-run-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("stoke-run-{}", std::process::id()));
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
         let main = root.join("src").join("main.rs");
@@ -598,7 +598,7 @@ mod tests {
         use crate::runner::{Runner, Stream};
         use std::time::{Duration, Instant};
 
-        let dir = std::env::temp_dir().join(format!("pyforge-real-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("stoke-real-{}", std::process::id()));
         let scratch = dir.join("scratch");
         std::fs::create_dir_all(&scratch).unwrap();
         let python = find_tool(&["python3", "python"]);
@@ -760,9 +760,9 @@ mod tests {
     fn a_tool_that_exists_is_found_and_one_that_does_not_is_not() {
         // Every system this runs on has a shell or a command interpreter.
         let shell = if cfg!(windows) { "cmd" } else { "sh" };
-        let path = find_tool(&["no-such-tool-pyforge", shell]).expect("the system shell");
+        let path = find_tool(&["no-such-tool-stoke", shell]).expect("the system shell");
         assert!(path.is_file(), "{}", path.display());
-        assert_eq!(find_tool(&["no-such-tool-pyforge"]), None);
+        assert_eq!(find_tool(&["no-such-tool-stoke"]), None);
         assert_eq!(find_tool(&[]), None);
     }
 }

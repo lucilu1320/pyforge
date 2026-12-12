@@ -1,8 +1,8 @@
-//! What to tell someone whose machine lacks what a language needs. PyForge
+//! What to tell someone whose machine lacks what a language needs. Stoke
 //! runs a file with the tools already installed and installs none itself, so
 //! when one is missing it says which, and the usual way to get it.
 
-/// The systems PyForge runs on, as far as getting a tool differs between them.
+/// The systems Stoke runs on, as far as getting a tool differs between them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Os {
     Mac,
@@ -140,7 +140,7 @@ mod tests {
         assert!(how(Tool::Java, Os::Linux).ends_with("sudo apt install default-jdk"));
         assert!(how(Tool::Ruby, Os::Windows).ends_with("https://rubyinstaller.org"));
         assert!(how(Tool::Bash, Os::Windows).ends_with("https://gitforwindows.org"));
-        // Python can also be pointed at from inside PyForge.
+        // Python can also be pointed at from inside Stoke.
         assert!(how(Tool::Python, Os::Mac).contains("Python Interpreter"));
         assert!(how(Tool::Python, Os::Mac).ends_with("https://www.python.org/downloads/"));
     }

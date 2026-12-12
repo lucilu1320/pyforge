@@ -535,7 +535,7 @@ impl Glass {
             Err(e) => {
                 // Not fatal: every glass surface has an opaque stand-in.
                 eprintln!(
-                    "pyforge: glass renderer unavailable, using opaque surfaces ({})",
+                    "stoke: glass renderer unavailable, using opaque surfaces ({})",
                     e.trim()
                 );
                 None
@@ -567,9 +567,7 @@ impl Glass {
             if let Ok(mut g) = gl.lock() {
                 let ok = unsafe { g.paint(painter.gl(), &info, painter.intermediate_fbo(), &p) };
                 if !ok && healthy.swap(false, Ordering::Relaxed) {
-                    eprintln!(
-                        "pyforge: glass renderer hit a GL error, switching to opaque surfaces"
-                    );
+                    eprintln!("stoke: glass renderer hit a GL error, switching to opaque surfaces");
                 }
             }
         });

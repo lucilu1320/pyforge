@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon-256.png" width="64" height="64" alt="PyForge icon">
+  <img src="assets/icon-256.png" width="64" height="64" alt="Stoke icon">
 </p>
 
 <h1 align="center">Contributing</h1>
@@ -65,7 +65,7 @@ to break:
   minus the padding, and say so in a comment.
 
 To change the icon, edit `scripts/icon.py` and run it. It needs `rsvg-convert`
-and Pillow, and rewrites everything in `assets/`. PyForge also draws the icon
+and Pillow, and rewrites everything in `assets/`. Stoke also draws the icon
 inside its window, and `src/logo.rs` records how much empty margin the image
 has. `cargo test` fails if a redrawn icon no longer matches it.
 
@@ -75,7 +75,7 @@ Open an issue with:
 
 1. Your operating system and version.
 2. What you did, what you expected and what happened.
-3. Anything PyForge printed to the terminal. Start it from a terminal with
+3. Anything Stoke printed to the terminal. Start it from a terminal with
    `cargo run --release` to see its output.
 4. For anything that looks wrong, a screenshot, and whether it still happens
    with **Reduce Transparency** on.

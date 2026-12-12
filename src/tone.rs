@@ -7,7 +7,7 @@ use crate::runner::Stream;
 pub enum Tone {
     /// Ordinary printed output.
     Plain,
-    /// PyForge's own notes, and debug-level log lines.
+    /// Stoke's own notes, and debug-level log lines.
     Dim,
     /// The "Traceback (most recent call last):" line.
     TraceHead,

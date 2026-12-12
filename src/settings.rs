@@ -50,7 +50,17 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The name of Stoke's folder among the system's settings and caches.
+const FOLDER: &str = "stoke";
+/// What that folder was called until the app was renamed in December 2026.
+const OLD_FOLDER: &str = "pyforge";
+
 fn config_file() -> PathBuf {
+    config_base().join(FOLDER).join("session.conf")
+}
+
+/// Where the system keeps each app's settings.
+fn config_base() -> PathBuf {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
@@ -61,11 +71,9 @@ fn config_file() -> PathBuf {
             .or_else(|| Some(home_dir().join(".config")))
     };
     base.unwrap_or_else(home_dir)
-        .join("pyforge")
-        .join("session.conf")
 }
 
-/// A folder of PyForge's own for files it can make again, such as programs
+/// A folder of Stoke's own for files it can make again, such as programs
 /// compiled for a run. It is inside the user's home, not the shared temporary
 /// folder, where another user of the machine could swap a file under us.
 pub fn cache_dir() -> PathBuf {
@@ -80,7 +88,18 @@ pub fn cache_dir() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| Some(home_dir().join(".cache")))
     };
-    base.unwrap_or_else(home_dir).join("pyforge")
+    base.unwrap_or_else(home_dir).join(FOLDER)
+}
+
+/// Copies the settings kept under the app's old name to where they are kept
+/// now, the first time it starts under the new name. The old file is left
+/// where it is. Returns whether anything was copied.
+fn carry_over(old: &Path, new: &Path) -> bool {
+    if new.exists() || !old.is_file() {
+        return false;
+    }
+    new.parent()
+        .is_some_and(|dir| fs::create_dir_all(dir).is_ok() && fs::copy(old, new).is_ok())
 }
 
 /// One `key=path` line, or nothing when the path cannot be stored safely.
@@ -108,6 +127,10 @@ fn real_location(folder: &Path) -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
+        carry_over(
+            &config_base().join(OLD_FOLDER).join("session.conf"),
+            &config_file(),
+        );
         match fs::read_to_string(config_file()) {
             Ok(raw) => Self::parse(&raw),
             Err(_) => Settings::default(),
@@ -216,6 +239,33 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_kept_under_the_old_name_are_carried_over_once() {
+        let base = std::env::temp_dir().join(format!("rename-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let old = base.join("old-name").join("session.conf");
+        let new = base.join("new-name").join("session.conf");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "theme=dark\n").unwrap();
+
+        // The first start under the new name takes the old settings along.
+        assert!(carry_over(&old, &new));
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "theme=dark\n");
+        // The old file stays, for an older copy of the app to go on using.
+        assert!(old.is_file());
+
+        // From then on the new file is the one that counts.
+        std::fs::write(&new, "theme=light\n").unwrap();
+        assert!(!carry_over(&old, &new));
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "theme=light\n");
+
+        // With nothing to carry over, nothing is made.
+        let fresh = base.join("fresh").join("session.conf");
+        assert!(!carry_over(&base.join("none").join("session.conf"), &fresh));
+        assert!(!fresh.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn paths(list: &[&str]) -> Vec<PathBuf> {
         list.iter().map(PathBuf::from).collect()

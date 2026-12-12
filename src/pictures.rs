@@ -1,7 +1,7 @@
 //! Loads the pictures a document shows, and nothing else.
 //!
 //! A Markdown file can name any path as a picture. Left to the toolkit's own
-//! file loader, opening a downloaded README could make PyForge read a device
+//! file loader, opening a downloaded README could make Stoke read a device
 //! such as `/dev/zero` without end, or pull in a file of any size from
 //! anywhere on disk. So that loader is not installed. This one only reads an
 //! ordinary file of bounded size that lies inside the document's own folder.
@@ -24,7 +24,7 @@ use egui::load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, LoadError};
 use crate::reader::percent_decoded;
 
 /// Addresses this loader answers to. Nothing else in the app produces them.
-const SCHEME: &str = "pyforge-doc://";
+const SCHEME: &str = "stoke-doc://";
 /// The largest picture that will be read.
 pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -179,7 +179,7 @@ mod tests {
     /// A document folder `doc` beside a file the document must not reach.
     fn setting(name: &str) -> PathBuf {
         let base =
-            std::env::temp_dir().join(format!("pyforge-pictures-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("stoke-pictures-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("doc").join("img")).unwrap();
         fs::write(base.join("doc").join("img").join("a b.png"), b"png").unwrap();

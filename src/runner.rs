@@ -93,7 +93,7 @@ impl Runner {
                 .unwrap_or_default(),
             script.parent().unwrap_or(Path::new(".")).display()
         ));
-        // Programs built for this run are PyForge's to delete, whether or not
+        // Programs built for this run are Stoke's to delete, whether or not
         // the run gets as far as starting them.
         self.temporary = steps
             .iter()
@@ -550,7 +550,7 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("pyforge-{}-{name}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("stoke-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -751,7 +751,7 @@ mod tests {
         }
     }
 
-    /// What the programs wrote, leaving out PyForge's own notes.
+    /// What the programs wrote, leaving out Stoke's own notes.
     #[cfg(unix)]
     fn written(runner: &Runner) -> Vec<&str> {
         runner

@@ -2,7 +2,7 @@
 //! it and how it is run. Colours are separate: `grammar.rs` colours any file
 //! it has a grammar for, whether or not it is one of these.
 
-/// The languages PyForge knows how to work in, not only display.
+/// The languages Stoke knows how to work in, not only display.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     Python,
@@ -48,7 +48,7 @@ impl Lang {
         let Some(command) = first_line.strip_prefix("#!") else {
             return Lang::Other;
         };
-        // Whole words only: `fish` ends in "sh" but is not a shell PyForge runs.
+        // Whole words only: `fish` ends in "sh" but is not a shell Stoke runs.
         command
             .split(|c: char| c == '/' || c.is_whitespace())
             .find_map(|word| match word {

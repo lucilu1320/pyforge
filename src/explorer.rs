@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn a_path_is_inside_a_folder_by_where_it_really_is() {
-        let base = std::env::temp_dir().join(format!("pyforge-contains-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("stoke-contains-{}", std::process::id()));
         let project = base.join("project");
         std::fs::create_dir_all(project.join("src")).unwrap();
         std::fs::create_dir_all(base.join("project-two")).unwrap();

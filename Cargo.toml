@@ -1,11 +1,11 @@
 [package]
-name = "pyforge"
+name = "stoke"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-description = "A small Python IDE with a Liquid Glass interface, written in Rust"
+description = "A small IDE for Python and six other languages, with a Liquid Glass interface, written in Rust"
 license = "MIT"
-repository = "https://github.com/lucilu1320/pyforge"
+repository = "https://github.com/lucilu1320/stoke"
 readme = "README.md"
 keywords = ["python", "ide", "editor", "egui"]
 categories = ["development-tools", "text-editors"]
@@ -18,7 +18,7 @@ egui = "0.38"
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
 egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
-# eframe is built on winit and does not re-export it. PyForge creates the event
+# eframe is built on winit and does not re-export it. Stoke creates the event
 # loop itself so it can listen for files the system asks it to open.
 winit = { version = "0.30", default-features = false }
 

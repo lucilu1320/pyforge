@@ -1,25 +1,29 @@
 <p align="center">
-  <img src="assets/icon-256.png" width="128" height="128" alt="PyForge icon">
+  <img src="assets/icon-256.png" width="128" height="128" alt="Stoke icon">
 </p>
 
-<h1 align="center">PyForge</h1>
+<h1 align="center">Stoke</h1>
 
 <p align="center">
-  A small Python IDE with a Liquid Glass interface, written in Rust.
+  A small IDE for Python and six other languages, with a Liquid Glass
+  interface, written in Rust.
 </p>
 
 <p align="center">
-  <a href="https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml"><img src="https://github.com/lucilu1320/pyforge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/lucilu1320/stoke/actions/workflows/ci.yml"><img src="https://github.com/lucilu1320/stoke/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
-PyForge has an editor, a file tree, a Run button and an output pane, in one
+Stoke has an editor, a file tree, a Run button and an output pane, in one
 window and one binary. The interface follows Apple's Liquid Glass guidance: the
 toolbar, sidebar and sheets are drawn as refracting glass above the code, and
 the code itself stays plain.
 
-![PyForge in dark appearance](docs/dark.png)
+Stoke was called PyForge until December 2026. The first time it starts, it
+takes the settings of a PyForge on the same machine along with it.
 
-![PyForge in light appearance](docs/light.png)
+![Stoke in dark appearance](docs/dark.png)
+
+![Stoke in light appearance](docs/light.png)
 
 The same source builds on macOS, Windows and Linux. [Status](#status) says what
 has been tested where.
@@ -43,8 +47,8 @@ than 1.95, run `rustup update stable`.
 ### 2. Get the code
 
 ```sh
-git clone https://github.com/lucilu1320/pyforge.git
-cd pyforge
+git clone https://github.com/lucilu1320/stoke.git
+cd stoke
 ```
 
 ### 3. Build and run
@@ -54,16 +58,16 @@ cargo run --release
 ```
 
 The first build compiles the UI toolkit and takes a few minutes. After that a
-rebuild takes seconds. The binary is `target/release/pyforge`
-(`pyforge.exe` on Windows). It needs no other files, so you can copy it anywhere.
+rebuild takes seconds. The binary is `target/release/stoke`
+(`stoke.exe` on Windows). It needs no other files, so you can copy it anywhere.
 
 To install it as a command you can run from any folder:
 
 ```sh
 cargo install --path .
-pyforge                  # start empty
-pyforge script.py        # open a file
-pyforge path/to/project  # open a folder
+stoke                  # start empty
+stoke script.py        # open a file
+stoke path/to/project  # open a folder
 ```
 
 ### macOS: build an app you can double-click
@@ -72,24 +76,24 @@ pyforge path/to/project  # open a folder
 ./scripts/bundle-macos.sh --install
 ```
 
-This builds `PyForge.app` with its icon and copies it to `/Applications`. Leave
-out `--install` to get it in `target/PyForge.app` instead.
+This builds `Stoke.app` with its icon and copies it to `/Applications`. Leave
+out `--install` to get it in `target/Stoke.app` instead.
 
-`PyForge.app` then appears under **Open With** for Python, Markdown and text
+`Stoke.app` then appears under **Open With** for Python, Markdown and text
 files in the Finder, and opens a single file without needing a folder. To make
 it the app that opens `.py` files on a double-click, choose **Get Info** on any
-`.py` file, pick PyForge under **Open with**, and click **Change All**.
+`.py` file, pick Stoke under **Open with**, and click **Change All**.
 
-A file opened this way while PyForge is closed is shown on its own, with the
+A file opened this way while Stoke is closed is shown on its own, with the
 sidebar hidden, unless it belongs to the folder you had open last. Your project
-is left as it was, and comes back the next time you start PyForge by itself.
+is left as it was, and comes back the next time you start Stoke by itself.
 
 The app is signed ad hoc, which is enough for the Mac that built it. It is not
 notarised, so a copy sent to another Mac will be blocked by Gatekeeper. Build it
 on each Mac instead.
 
 An app started from the Finder does not see the `PATH` from your shell. If
-PyForge picks a different Python than your terminal does, choose the one you
+Stoke picks a different Python than your terminal does, choose the one you
 want once and it is remembered. See
 [Choosing the Python interpreter](#choosing-the-python-interpreter).
 
@@ -105,7 +109,7 @@ cargo run --release
 1. Open a folder. Pass it on the command line, choose **Open Folder…** from the
    **⋯** menu, or drop the folder on the window.
 2. Open a file from the sidebar, or press **+** to make a new one.
-3. Press **Run** (`F5` or `Ctrl+R`). PyForge saves the file and runs it.
+3. Press **Run** (`F5` or `Ctrl+R`). Stoke saves the file and runs it.
 4. If the program calls `input()`, type in the field under the output and press
    Return.
 5. If the program fails, click a `File "…", line N` line in the traceback to
@@ -117,7 +121,7 @@ The editor numbers the lines, highlights the current line and the matching
 bracket, and draws indent guides. It has undo and redo, tabs, and find and
 replace.
 
-PyForge is built for Python and also works in six other languages:
+Stoke is built for Python and also works in six other languages:
 
 | Language | Coloured | Run does this |
 | --- | --- | --- |
@@ -134,7 +138,7 @@ Many other kinds of file are coloured as well, YAML, JavaScript and Makefiles
 among them, without being run. The status pill at the bottom right names the
 language of the file in front.
 
-PyForge runs a file with the tools already on your machine and installs none
+Stoke runs a file with the tools already on your machine and installs none
 itself. When one is missing, the output pane says which, and how to get it on
 your system:
 
@@ -158,7 +162,7 @@ Backspace in leading whitespace removes a whole indent level. The indent is
 four spaces in every language.
 
 Output appears as it is printed. A program compiled for a run is built into
-PyForge's own cache folder and deleted when the run ends. The output
+Stoke's own cache folder and deleted when the run ends. The output
 pane colours each line by what it is. A compiler's error is red on a red wash
 and clicking it jumps to the line it names. In a traceback, the `File` lines are blue
 and can be clicked, the quoted source is plain, and the line naming the error is
@@ -181,12 +185,12 @@ formatted page, with headings, lists, tables, links and code blocks, and Python
 blocks take the editor's colours. Plain text is shown wrapped to a readable
 width. The toolbar's **Edit** button, where **Run** sits for code, switches to
 the editor, and **Read** switches back. A link to a web page opens in your
-browser, a link to a file beside the document opens it in PyForge, and any other
+browser, a link to a file beside the document opens it in Stoke, and any other
 kind of link is ignored. A document can show PNG or TIFF pictures of up to
 16 MB that sit in its own folder or below it. Pictures from the web, or from
 elsewhere on disk, are not loaded.
 
-PyForge reopens the last folder and files when it starts.
+Stoke reopens the last folder and files when it starts.
 
 ## Keys
 
@@ -218,7 +222,7 @@ Clicking a line number selects that line.
 
 ## Choosing the Python interpreter
 
-PyForge looks for an interpreter in this order and uses the first one it finds:
+Stoke looks for an interpreter in this order and uses the first one it finds:
 
 1. The one you picked, if you picked one.
 2. A virtual environment in the open folder named `.venv`, `venv` or `env`,
@@ -226,12 +230,12 @@ PyForge looks for an interpreter in this order and uses the first one it finds:
 3. `python3`, `python` or `py` on your `PATH`.
 4. `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `/usr/bin/python3`.
 
-A folder's own environment is a program that came with the folder, so PyForge
+A folder's own environment is a program that came with the folder, so Stoke
 asks before using it and does not run it until you agree. If you agree, it
 remembers that for the folder. If you decline, it uses the next interpreter in
 the list and asks again the next time it starts.
 
-PyForge remembers the folder by where it is, not by what is in it. To take
+Stoke remembers the folder by where it is, not by what is in it. To take
 your agreement back, delete the folder's `trusted=` line from the
 [settings file](#settings).
 
@@ -249,11 +253,12 @@ plain text file:
 
 | System | File |
 | --- | --- |
-| macOS | `~/Library/Application Support/pyforge/session.conf` |
-| Windows | `%APPDATA%\pyforge\session.conf` |
-| Linux | `$XDG_CONFIG_HOME/pyforge/session.conf`, or `~/.config/pyforge/session.conf` |
+| macOS | `~/Library/Application Support/stoke/session.conf` |
+| Windows | `%APPDATA%\stoke\session.conf` |
+| Linux | `$XDG_CONFIG_HOME/stoke/session.conf`, or `~/.config/stoke/session.conf` |
 
-Delete the file to reset everything.
+Delete the file to reset everything. A `pyforge` folder beside it is left over
+from before the app was renamed, and can be deleted once Stoke has started.
 
 The **⋯** menu also has **Reduce Transparency**, which swaps the glass for
 opaque surfaces, and **Reduce Motion**, which turns off the animations.
@@ -264,9 +269,9 @@ opaque surfaces, and **Reduce Motion**, which turns off the animations.
 | --- | --- |
 | `error: package requires rustc 1.95 or newer` | Run `rustup update stable` and build again. |
 | "No Python" at the bottom right | No interpreter was found. Click the label and pick the `python3` or `python.exe` you want. |
-| The toolbar and sidebar look flat, not glassy | Either Reduce Transparency is on, or the graphics driver could not run the glass shaders. In the second case PyForge prints one line starting with `pyforge: glass renderer` to the terminal and carries on with opaque surfaces. Everything else works the same. |
-| A file will not open | PyForge opens UTF-8 text files up to 8 MB. |
-| macOS says `PyForge.app` is damaged or cannot be opened | The app was copied from another Mac. Build it on this one with `./scripts/bundle-macos.sh`. |
+| The toolbar and sidebar look flat, not glassy | Either Reduce Transparency is on, or the graphics driver could not run the glass shaders. In the second case Stoke prints one line starting with `stoke: glass renderer` to the terminal and carries on with opaque surfaces. Everything else works the same. |
+| A file will not open | Stoke opens UTF-8 text files up to 8 MB. |
+| macOS says `Stoke.app` is damaged or cannot be opened | The app was copied from another Mac. Build it on this one with `./scripts/bundle-macos.sh`. |
 
 ## Status
 
@@ -275,7 +280,7 @@ releases at the time of writing.
 
 Every push is built, linted and unit-tested on Linux, macOS and Windows by
 [GitHub Actions](.github/workflows/ci.yml). The macOS job also builds
-`PyForge.app`.
+`Stoke.app`.
 
 Each feature in this README was exercised by hand on Linux, driving the release
 build through a virtual display. That run used a software renderer, so it shows
@@ -287,7 +292,7 @@ unit-tested, not used.
 
 Running Java, C, C++, Rust, Ruby and shell files has been checked on macOS
 only, by a test that builds and runs a real program in each. On Linux it should
-behave the same. On Windows the C and C++ compilers PyForge looks for (`cc`,
+behave the same. On Windows the C and C++ compilers Stoke looks for (`cc`,
 `clang`, `gcc`) are usually not installed, and shell scripts need `bash`.
 Stop ends a program together with everything it started. On Windows that part
 is written but has never been tried on a real machine.
@@ -298,7 +303,7 @@ dragging the edge of the sidebar or output to resize them.
 Limits worth knowing before you rely on it:
 
 - Languages other than Python are coloured by a grammar, which is slower than
-  PyForge's own Python tokenizer. Typing stays quick. A long file is coloured
+  Stoke's own Python tokenizer. Typing stays quick. A long file is coloured
   a slice at a time, so its colours fill in from the top over a moment after
   it opens, and the window does not wait for them. A line over 1,000
   characters, and any file over 4 MB, is shown without colours.
@@ -325,7 +330,7 @@ has the steps.
 
 MIT. See [LICENSE](LICENSE).
 
-PyForge is an independent project. It is not affiliated with or endorsed by
+Stoke is an independent project. It is not affiliated with or endorsed by
 Apple. "Liquid Glass" is the name of Apple's design language; the glass effect
 here is a separate implementation written for this project. The syntax colours
 follow the default Xcode themes. The UI toolkit is

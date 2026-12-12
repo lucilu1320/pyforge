@@ -31,7 +31,7 @@ pub const FLUID: Spring = Spring {
 };
 
 fn reduce_id() -> Id {
-    Id::unique("pyforge.reduce_motion")
+    Id::unique("stoke.reduce_motion")
 }
 
 pub fn set_reduced(ctx: &Context, on: bool) {
