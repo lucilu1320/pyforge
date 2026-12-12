@@ -129,7 +129,7 @@ pub fn summary(text: &str, markdown: bool) -> String {
 }
 
 /// Writes a count with commas between the thousands: 4400 as "4,400".
-fn grouped(n: usize) -> String {
+pub fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {

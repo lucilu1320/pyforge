@@ -335,6 +335,22 @@ only the lines on screen. Log levels are matched in capitals near the start of
 a line, as `logging` writes them, and only on standard error, so a program
 that prints the word "error" is left alone.
 
+## Table view
+
+A CSV or TSV file opens as a table (`src/table.rs` reads it, `src/grid.rs`
+draws it). It is a view, as the reading view is: the text stays the one copy
+of the data and is edited as text.
+
+`src/table.rs` reads the file once with the `csv` crate, which reads what
+spreadsheets write: quoted cells, and commas and line breaks inside them. It
+keeps only where each row starts. A row's cells are read when the row comes
+on screen, and remembered, so a large file costs little memory and a frame
+costs only the rows in view. The first 200 rows size the columns and say
+which hold numbers.
+
+A file cannot make the table arbitrarily wide or a cell arbitrarily long: 200
+columns are shown, and 300 characters of a cell.
+
 ## Title bar
 
 On macOS the system's title bar is made see-through and its text is hidden.
@@ -371,6 +387,8 @@ the strip has no height there.
 | `src/run.rs` | How each language is run |
 | `src/install.rs` | What to say when a language's tools are missing |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
+| `src/table.rs` | A CSV file read as rows and cells |
+| `src/grid.rs` | The table view |
 | `src/reader.rs` | The reading view for Markdown and text |
 | `src/pictures.rs` | Loads a document's pictures, from its folder only |
 | `src/kind.rs` | Kinds of file, for icons and colours |

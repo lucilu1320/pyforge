@@ -921,9 +921,10 @@ impl App {
                 self.persist();
             }
             Action::ToggleReading => {
-                // Only prose has a reading view; code stays in the editor.
+                // Only prose has a reading view, and only a table a table
+                // view; code stays in the editor.
                 if let Some(b) = self.active_buf()
-                    && b.prose
+                    && (b.prose || b.table)
                 {
                     b.reading = !b.reading;
                     b.want_focus = !b.reading;

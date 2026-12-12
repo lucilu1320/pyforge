@@ -177,6 +177,13 @@ dimmed. The sidebar creates, renames and deletes files from its right-click
 menu. Open files that are not in the folder are listed above it, under
 **Other Open Files**, each with the name of the folder it lives in, so the
 sidebar never shows a file under a folder it does not belong to.
+A CSV or TSV file opens as a table: a heading row, numbered rows with a
+light stripe, and numbers set to the right in their own colour. Columns can be
+dragged wider. **Edit** in the toolbar shows the same file as text, which is
+where it is changed, and **Table** goes back. Double-clicking a row opens the
+text at that row. The separator is a comma, semicolon, tab or bar, whichever
+the first row uses most.
+
 **Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
 palette (`Ctrl+Shift+P`) lists every action.
 

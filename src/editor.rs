@@ -41,8 +41,15 @@ pub struct Buffer {
     pub colouring: Colouring,
     /// Prose to be read, such as Markdown or a text file, not code.
     pub prose: bool,
-    /// Whether the reading view is showing instead of the editor.
+    /// Whether the reading view, or for a table the table view, is showing
+    /// instead of the editor.
     pub reading: bool,
+    /// Whether this is a file of rows and columns, such as CSV, which has a
+    /// table view.
+    pub table: bool,
+    /// The table read from the text, and the hash of the text it was read
+    /// from, kept between frames.
+    pub sheet: Option<(u64, crate::table::Table)>,
     pub hl: Highlighter,
     saved_hash: u64,
     /// Selection as (anchor, head) char offsets, refreshed every frame.
@@ -80,6 +87,8 @@ impl Buffer {
             colouring: Colouring::Python,
             prose: false,
             reading: false,
+            table: false,
+            sheet: None,
             hl: Highlighter::default(),
             saved_hash: 0,
             sel: (0, 0),
@@ -125,7 +134,7 @@ impl Buffer {
         b.crlf = crlf;
         b.classify();
         // Prose is opened to be read; the toolbar switches to editing.
-        b.reading = b.prose;
+        b.reading = b.prose || b.table;
         b.hl = Highlighter::default();
         b.hl.sync(&b.text, b.colouring);
         b.saved_hash = b.hl.hash();
@@ -157,7 +166,7 @@ impl Buffer {
         self.path = Some(path);
         self.classify();
         // The view is not switched under the user while they are typing.
-        self.reading &= self.prose;
+        self.reading &= self.prose || self.table;
         self.hl = Highlighter::default();
     }
 
@@ -166,7 +175,8 @@ impl Buffer {
     /// how typing behaves in it.
     fn classify(&mut self) {
         let first_line = self.text.lines().next().unwrap_or("");
-        self.prose = Kind::of(&self.title, false) == Kind::Doc;
+        self.table = crate::table::is_table(&self.title);
+        self.prose = !self.table && Kind::of(&self.title, false) == Kind::Doc;
         self.lang = if self.prose {
             Lang::Other
         } else {
@@ -843,6 +853,28 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_csv_file_opens_as_a_table() {
+        let dir = std::env::temp_dir().join(format!("stoke-table-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, table) in [
+            ("sales.csv", true),
+            ("genes.tsv", true),
+            ("notes.md", false),
+            ("main.py", false),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, "a,b\n1,2\n").unwrap();
+            let b = Buffer::open(1, &path).unwrap();
+            assert_eq!(b.table, table, "{name}");
+            // A table is opened to be looked at, as prose is to be read.
+            assert_eq!(b.reading, table || b.prose, "{name}");
+            // It is data, not prose: it gets the table, not the reading view.
+            assert!(!(b.table && b.prose), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn opened(name: &str) -> Buffer {
         let dir = std::env::temp_dir().join(format!("stoke-editor-{}", std::process::id()));

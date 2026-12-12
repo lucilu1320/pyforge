@@ -281,7 +281,28 @@ impl App {
             if covered {
                 self.tabs[i].want_focus = false;
             }
-            if self.tabs[i].reading {
+            if self.tabs[i].reading && self.tabs[i].table {
+                let row = crate::grid::show(
+                    ui,
+                    &self.env,
+                    &mut self.tabs[i],
+                    editor_rect,
+                    TOP_INSET,
+                    self.settings.font_size,
+                );
+                // A row double-clicked in the table is edited in the text:
+                // the header is line 1 there, so the row is two further on.
+                if let Some(row) = row {
+                    let b = &mut self.tabs[i];
+                    let line = b
+                        .sheet
+                        .as_ref()
+                        .map_or(row + 2, |(_, table)| table.line_of(&b.text, row));
+                    b.reading = false;
+                    b.want_focus = true;
+                    b.goto_line(line);
+                }
+            } else if self.tabs[i].reading {
                 let opened = crate::reader::show(
                     ui,
                     &self.env,
@@ -384,9 +405,10 @@ impl App {
 
         // Trailing, right to left: Run (prominent, on its own), More, tools.
         let running = self.runner.running;
-        let (prose, reading) = match self.tabs.get(self.active) {
-            Some(b) if !running => (b.prose, b.reading),
-            _ => (false, false),
+        // A table is looked at or edited, as prose is read or edited.
+        let (prose, reading, table) = match self.tabs.get(self.active) {
+            Some(b) if !running => (b.prose || b.table, b.reading, b.table),
+            _ => (false, false, false),
         };
         let k = motion::spring(
             &ctx,
@@ -422,6 +444,7 @@ impl App {
             self.env.material(&p, r, r.height() * 0.5, material, 1.0, h);
             let (label, action) = match (prose, reading, running) {
                 (true, true, _) => ("Edit", Action::ToggleReading),
+                (true, false, _) if table => ("Table", Action::ToggleReading),
                 (true, false, _) => ("Read", Action::ToggleReading),
                 (false, _, true) => ("Stop", Action::Stop),
                 (false, _, false) => ("Run", Action::Run),
