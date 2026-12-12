@@ -236,6 +236,15 @@ current drive, which any user of the machine may create.
 A C or C++ file is compiled with `-x c` or `-x c++`, so the language does not
 hang on how the file's ending is spelt. A header is not run at all.
 
+A Rust file is run with `cargo run` only when it sits in the `src` of the
+nearest folder above it that holds a `Cargo.toml`, and, on Unix, only when
+that manifest belongs to the person running Stoke. Then the output says that
+the project is being run and where it is. A Rust file anywhere else is
+compiled by itself, even with a manifest in some folder above it: that
+manifest may be another project's, or in a shared folder such as `/tmp`
+another person's, and Run must not build and start that in place of the file
+in front.
+
 A compiled program is written to Stoke's cache folder in the user's home and
 deleted when the run ends, also when the run is stopped while still compiling.
 The folder is made only when something is compiled, so a Python run does not
@@ -258,8 +267,10 @@ whether the real tool is there, and counts a stand-in as missing.
 Python, clang, gcc, javac, rustc, Ruby and bash use, so that clicking a
 compiler's error jumps to it. A path that is not absolute is taken relative to
 the folder the step ran in. A path on another machine (`\\server\share`) is
-never taken for a place to jump to, because looking it up would make the
-system contact that machine on the say-so of a line of output. One thread per pipe reads raw chunks, not
+never taken for a place to jump to, in any spelling of its two leading
+slashes, because looking it up would make the system contact that machine on
+the say-so of a line of output. The disk is asked about a line once, when the
+line is complete, and the answer is kept with the line. One thread per pipe reads raw chunks, not
 lines, so a prompt printed without a newline appears at once. The UI drains at
 most 512 chunks a frame, so a program that prints in a tight loop cannot stall
 it. The output pane keeps the most recent 8,000 lines.

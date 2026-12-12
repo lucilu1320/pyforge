@@ -4,6 +4,7 @@
 //! (no trailing newline) shows up immediately instead of hanging behind the
 //! line buffer. The child gets `-u` for the same reason.
 
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub struct OutLine {
     pub done: bool,
     /// Byte offset where typed input was appended to a prompt, if any.
     pub echo: Option<usize>,
+    /// The file and line this line points at, once that has been looked up.
+    pub jump: OnceCell<Option<(PathBuf, usize)>>,
 }
 
 enum Msg {
@@ -74,6 +77,7 @@ impl Runner {
             text: text.into(),
             done: true,
             echo: None,
+            jump: OnceCell::new(),
         });
     }
 
@@ -141,6 +145,7 @@ impl Runner {
                     text: format!("could not start {}: {e}", step.program.display()),
                     done: true,
                     echo: None,
+                    jump: OnceCell::new(),
                 });
                 // Nothing ran, so there is no result to report: leave the
                 // message to speak for itself.
@@ -205,6 +210,7 @@ impl Runner {
                 text: line.to_string(),
                 done: true,
                 echo: Some(0),
+                jump: OnceCell::new(),
             }),
         }
     }
@@ -316,6 +322,7 @@ impl Runner {
                             text: head.to_string(),
                             done: true,
                             echo: None,
+                            jump: OnceCell::new(),
                         });
                     }
                     rest = &tail[1..];
@@ -329,6 +336,7 @@ impl Runner {
                             text: rest.to_string(),
                             done: false,
                             echo: None,
+                            jump: OnceCell::new(),
                         });
                     }
                     break;

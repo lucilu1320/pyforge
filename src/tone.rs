@@ -160,7 +160,9 @@ pub fn location(text: &str) -> Option<Location> {
         // Never a file on another machine. Looking one up makes the system
         // contact that machine, and on Windows sign in to it, and a line of
         // output must not be able to bring that about.
-        if path.starts_with(r"\\") || path.starts_with("//") {
+        // Windows reads either slash as a separator, so any two of them at
+        // the start name another machine, or a device.
+        if path.len() >= 2 && path.chars().take(2).all(|c| matches!(c, '/' | '\\')) {
             return None;
         }
         Some(Location {
@@ -256,6 +258,9 @@ mod tests {
             "//server/share/main.c:3:1: error: nope",
             r#"  File "\\server\share\a.py", line 3, in <module>"#,
             r" --> \\server\share\main.rs:2:9",
+            // Windows reads either slash as a separator, in any mix.
+            r"/\server\share\main.c:3:1: error: nope",
+            r"\/server/share/main.c:3:1: error: nope",
         ] {
             assert!(location(line).is_none(), "{line}");
         }

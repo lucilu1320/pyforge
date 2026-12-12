@@ -1045,11 +1045,7 @@ impl App {
                         let tone = tone::tone(line.stream, &line.text);
                         // Anything a tool wrote about the code may point at a
                         // place in a file: a traceback, a compiler's error.
-                        let link = if line.stream == Stream::Err {
-                            jump_target(&line.text, self.runner.dir.as_deref())
-                        } else {
-                            None
-                        };
+                        let link = jump_of(line, self.runner.dir.as_deref());
                         let color = match tone {
                             Tone::Plain | Tone::Source => t.label,
                             Tone::Dim => t.label3,

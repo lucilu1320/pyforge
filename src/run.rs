@@ -136,8 +136,10 @@ pub fn plan(
                     Ok(vec![Step {
                         program: need(&["cargo"], Tool::Rust)?,
                         args,
+                        // Run starts the whole project here, not the one
+                        // file, so the output says so.
+                        note: Some(format!("Running the Cargo project in {}", root.display())),
                         dir: root,
-                        note: None,
                         interactive: true,
                         temporary: false,
                     }])
@@ -161,13 +163,37 @@ fn program_name(script: &Path) -> String {
     format!("{stem}-{:016x}{exe}", hash.finish())
 }
 
-/// The folder of the Cargo project a file belongs to, if it is in one.
+/// Whether a file belongs to the person running Stoke.
+#[cfg(unix)]
+fn is_own(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid takes nothing, changes nothing and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    std::fs::metadata(path).is_ok_and(|file| file.uid() == me)
+}
+
+/// Whether a file belongs to the person running Stoke. Windows has no owner
+/// that can be read this simply, so there a file that exists is taken as theirs.
+#[cfg(not(unix))]
+fn is_own(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// The folder of the Cargo project a file is part of: the nearest folder
+/// above it that holds a `Cargo.toml`, when the file sits in that project's
+/// `src` and the manifest is the user's own.
+///
+/// A Rust file anywhere else is a program by itself and is compiled alone,
+/// even with a manifest in some folder above it. That manifest may be another
+/// project's, or in a shared folder such as `/tmp` another person's, and Run
+/// must not build and start that in place of the file in front.
 fn cargo_root(script: &Path) -> Option<PathBuf> {
-    script
+    let root = script
         .ancestors()
         .skip(1)
-        .find(|dir| dir.join("Cargo.toml").is_file())
-        .map(Path::to_path_buf)
+        .find(|dir| dir.join("Cargo.toml").is_file())?;
+    (script.starts_with(root.join("src")) && is_own(&root.join("Cargo.toml")))
+        .then(|| root.to_path_buf())
 }
 
 /// The folder compiled programs are written to, made if it is not there yet.
@@ -517,6 +543,54 @@ mod tests {
         assert_eq!(typed(&steps[0]), "/tools/cargo run -- a");
         assert_eq!(steps[0].dir, root);
         assert!(steps[0].interactive);
+        // Run starts the whole project here, not the one file, and says so.
+        let note = steps[0].note.clone().unwrap_or_default();
+        assert!(note.contains("Cargo project"), "{note}");
+        assert!(note.contains(&root.display().to_string()), "{note}");
+
+        // Anywhere under the project's `src` is part of the project.
+        let tool = root.join("src").join("bin").join("tool.rs");
+        let steps = self::steps(Lang::Rust, &tool.display().to_string(), &[]);
+        assert_eq!(typed(&steps[0]), "/tools/cargo run --");
+    }
+
+    #[test]
+    fn a_rust_file_outside_a_projects_source_is_compiled_by_itself() {
+        // A manifest in some folder above a file does not make the file part
+        // of that project. Run must not build and start a project the file
+        // merely sits under, in place of the file in front.
+        let root = std::env::temp_dir().join(format!("stoke-loose-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("docs").join("deep")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[package]\n").unwrap();
+        for loose in [
+            root.join("snippet.rs"),
+            root.join("docs").join("snippet.rs"),
+            root.join("docs").join("deep").join("snippet.rs"),
+        ] {
+            let steps = steps(Lang::Rust, &loose.display().to_string(), &[]);
+            assert_eq!(steps.len(), 2, "{}", loose.display());
+            assert!(
+                typed(&steps[0]).starts_with("/tools/rustc "),
+                "{}",
+                typed(&steps[0])
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_counts_only_if_it_is_ones_own() {
+        let mine = std::env::temp_dir().join(format!("stoke-own-{}", std::process::id()));
+        std::fs::write(&mine, "").unwrap();
+        assert!(is_own(&mine));
+        let _ = std::fs::remove_file(&mine);
+        assert!(!is_own(&mine), "a file that is not there is nobody's");
+        // The system's own files belong to root, unless that is who runs this.
+        // SAFETY: geteuid takes nothing, changes nothing and cannot fail.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!is_own(Path::new("/etc/hosts")));
+        }
     }
 
     #[test]

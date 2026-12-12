@@ -1,6 +1,7 @@
 //! Application shell: state, commands, and the layout that composes the
 //! content layer (editor, output) with the glass control layer above it.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -227,6 +228,18 @@ fn jump_target(line: &str, ran_in: Option<&Path>) -> Option<(PathBuf, usize)> {
         ran_in?.join(path)
     };
     path.is_file().then_some((path, at.line))
+}
+
+/// Where a finished line of a tool's output points. The disk is asked once
+/// for each line and the answer kept: the pane is redrawn many times a second,
+/// and what a program printed must not be able to keep the disk busy.
+fn jump_of(line: &runner::OutLine, ran_in: Option<&Path>) -> Option<(PathBuf, usize)> {
+    if line.stream != Stream::Err || !line.done {
+        return None;
+    }
+    line.jump
+        .get_or_init(|| jump_target(&line.text, ran_in))
+        .clone()
 }
 
 impl App {
@@ -860,6 +873,7 @@ impl App {
                                 text: text.to_string(),
                                 done: true,
                                 echo: None,
+                                jump: OnceCell::new(),
                             });
                         }
                     }
@@ -1252,6 +1266,33 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_a_line_of_output_points_is_looked_up_once() {
+        let file = std::env::temp_dir().join(format!("stoke-jump-{}.c", std::process::id()));
+        std::fs::write(&file, "int main() {}\n").unwrap();
+        let line = |stream, done| runner::OutLine {
+            stream,
+            text: format!("{}:1:5: error: nope", file.display()),
+            done,
+            echo: None,
+            jump: OnceCell::new(),
+        };
+
+        let error = line(Stream::Err, true);
+        assert_eq!(jump_of(&error, None), Some((file.clone(), 1)));
+        // A line still being written is left alone, and so is what the
+        // program itself printed.
+        assert_eq!(jump_of(&line(Stream::Err, false), None), None);
+        assert_eq!(jump_of(&line(Stream::Out, true), None), None);
+
+        // The pane is redrawn many times a second. The disk is asked about a
+        // line once, and the answer kept, so the file going away changes
+        // nothing for a line already looked up.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(jump_of(&error, None), Some((file.clone(), 1)));
+        assert_eq!(jump_of(&line(Stream::Err, true), None), None);
+    }
 
     #[test]
     fn opening_a_file_from_elsewhere_is_a_visit() {

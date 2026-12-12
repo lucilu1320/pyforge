@@ -129,7 +129,7 @@ Stoke is built for Python and also works in six other languages:
 | Java | yes | `java File.java`, which needs JDK 11 or newer |
 | C | yes | compiles with `cc`, then runs the program |
 | C++ | yes | compiles with `c++ -std=c++17`, then runs the program |
-| Rust | yes | `cargo run` inside a Cargo project, otherwise `rustc` and then the program |
+| Rust | yes | `cargo run` for a file in a Cargo project's `src`, otherwise `rustc` and then the program |
 | Ruby | yes | `ruby file.rb` |
 | Shell | yes | `bash file.sh`, or `zsh` for a `.zsh` file |
 | JSON | yes | not run |
