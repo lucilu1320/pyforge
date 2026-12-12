@@ -2,16 +2,20 @@
 //! wrapped text, instead of source in the editor.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Align2, FontId, Layout, OpenUrl, OutputCommand, Rect, RichText, Sense, Stroke,
     TextStyle, Ui, pos2, vec2,
 };
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer, RenderCodeBlockFn};
 
 use crate::editor::Buffer;
 use crate::fonts;
+use crate::grammar;
+use crate::highlight::Colouring;
 use crate::kind::{Kind, is_markdown};
 use crate::lexer;
 use crate::pictures::DocPictures;
@@ -137,24 +141,95 @@ fn grouped(n: usize) -> String {
     out
 }
 
-/// A block of Python inside a document, in the editor's own colours, so that
-/// code reads the same wherever it appears.
-fn python_block(ui: &mut Ui, t: &Theme, font: &FontId, code: &str) {
-    let code = code.trim_end_matches('\n');
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = f32::INFINITY;
-    for span in lexer::lex(code) {
-        job.append(
-            &code[span.start..span.end],
-            0.0,
-            TextFormat {
-                font_id: font.clone(),
-                color: t.syntax(span.tok),
-                line_height: Some((font.size * 1.5).round()),
-                ..Default::default()
-            },
-        );
+/// The language named at the top of each code block in a Markdown document:
+/// the word after the opening fence, as in "```rust".
+pub fn fence_words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut open: Option<&str> = None;
+    for line in text.lines() {
+        let line = line.trim_start();
+        let Some(fence) = ["```", "~~~"].into_iter().find(|f| line.starts_with(f)) else {
+            continue;
+        };
+        match open {
+            // The same fence again closes the block.
+            Some(opened) if opened == fence => open = None,
+            Some(_) => {}
+            None => {
+                open = Some(fence);
+                let word = line
+                    .trim_start_matches(fence.chars().next().unwrap_or('`'))
+                    .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
+                    .next()
+                    .unwrap_or("");
+                if !word.is_empty() && !words.iter().any(|w| w == word) {
+                    words.push(word.to_string());
+                }
+            }
+        }
     }
+    words
+}
+
+/// A block of code inside a document, in the same colours the editor would
+/// give it, so that code reads the same wherever it appears.
+/// How long colouring code blocks may take in one frame, all blocks together.
+const BLOCKS_PER_FRAME: Duration = Duration::from_millis(24);
+/// How long colouring any one code block may take.
+const PER_BLOCK: Duration = Duration::from_millis(12);
+
+fn code_block(ui: &mut Ui, t: &Theme, font: &FontId, code: &str, word: &str, how: Colouring) {
+    let code = code.trim_end_matches('\n');
+    // Colouring with a grammar is too slow to redo on every frame, and the
+    // page is redrawn on every scroll. Keep the result for this exact block.
+    let key = egui::Id::unique(("code block", word, code, font.size.to_bits(), t.dark()));
+    let kept = ui.ctx().data(|d| d.get_temp::<Arc<LayoutJob>>(key));
+    let job = kept.unwrap_or_else(|| {
+        // A grammar can be slow, and a page can hold any number of blocks. So
+        // each frame colours blocks only until its time is spent. The rest
+        // are drawn plain for now and coloured on the frames that follow.
+        let ctx = ui.ctx().clone();
+        let frame = ctx.cumulative_frame_nr();
+        let spent_key = egui::Id::unique("time spent colouring code blocks");
+        let spent = ctx
+            .data(|d| d.get_temp::<(u64, Duration)>(spent_key))
+            .filter(|(of_frame, _)| *of_frame == frame)
+            .map_or(Duration::ZERO, |(_, spent)| spent);
+        let out_of_time = spent >= BLOCKS_PER_FRAME;
+        let started = Instant::now();
+        let spans = match how {
+            _ if out_of_time => Vec::new(),
+            Colouring::Python => lexer::lex(code),
+            // A block that is too slow keeps the colours it got in its own
+            // time, and is plain from there to its end.
+            Colouring::Grammar(grammar) => grammar::spans_within(grammar, code, PER_BLOCK).0,
+            Colouring::Plain => Vec::new(),
+        };
+        let format = |tok| TextFormat {
+            font_id: font.clone(),
+            color: t.syntax(tok),
+            line_height: Some((font.size * 1.5).round()),
+            ..Default::default()
+        };
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        if spans.is_empty() {
+            job.append(code, 0.0, format(lexer::Tok::Plain));
+        }
+        for span in spans {
+            job.append(&code[span.start..span.end], 0.0, format(span.tok));
+        }
+        let job = Arc::new(job);
+        if out_of_time {
+            ctx.request_repaint();
+        } else {
+            ctx.data_mut(|d| {
+                d.insert_temp(key, job.clone());
+                d.insert_temp(spent_key, (frame, spent + started.elapsed()));
+            });
+        }
+        job
+    });
     egui::Frame::NONE
         .fill(t.bg2)
         .stroke(Stroke::new(1.0_f32, t.separator))
@@ -163,12 +238,12 @@ fn python_block(ui: &mut Ui, t: &Theme, font: &FontId, code: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             // A long line scrolls sideways inside the block; it does not
-            // wrap, because wrapped Python changes its meaning to the eye.
+            // wrap, because wrapped code changes its meaning to the eye.
             egui::ScrollArea::horizontal()
                 .id_salt(ui.next_auto_id())
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+                    ui.add(egui::Label::new((*job).clone()).wrap_mode(egui::TextWrapMode::Extend));
                 });
         });
 }
@@ -273,15 +348,27 @@ pub fn show(
                     style.visuals.widgets.noninteractive.corner_radius = BLOCK_RADIUS.into();
 
                     if markdown {
-                        // The renderer keeps this for as long as it likes,
-                        // so it owns its own copies of the theme and font.
-                        let (theme, font) = (t, mono.clone());
-                        let python = move |ui: &mut Ui, code: String| {
-                            python_block(ui, &theme, &font, &code);
-                        };
-                        let mut viewer = CommonMarkViewer::new()
-                            .render_codeblock_fn("python", Some(&python))
-                            .render_codeblock_fn("py", Some(&python));
+                        // One drawing routine for each language the document's
+                        // code blocks name. The renderer keeps these for as
+                        // long as it likes, so each owns its theme and font.
+                        let blocks: Vec<(String, Box<RenderCodeBlockFn>)> = fence_words(&buf.text)
+                            .into_iter()
+                            .filter_map(|word| {
+                                let how = match word.to_ascii_lowercase().as_str() {
+                                    "python" | "py" => Colouring::Python,
+                                    other => Colouring::Grammar(grammar::for_fence(other)?),
+                                };
+                                let (theme, font, name) = (t, mono.clone(), word.clone());
+                                let draw = move |ui: &mut Ui, code: String| {
+                                    code_block(ui, &theme, &font, &code, &name, how);
+                                };
+                                Some((word, Box::new(draw) as Box<RenderCodeBlockFn>))
+                            })
+                            .collect();
+                        let mut viewer = CommonMarkViewer::new();
+                        for (word, draw) in &blocks {
+                            viewer = viewer.render_codeblock_fn(word.clone(), Some(draw.as_ref()));
+                        }
                         // Pictures go through PyForge's own loader, which
                         // only reads files inside the document's folder.
                         if let Some(scheme) = folder.and_then(|f| pictures.scheme_for(f)) {
@@ -357,6 +444,15 @@ mod tests {
         assert_eq!(summary("one", false), "Plain text  ·  1 line  ·  1 word");
         assert_eq!(summary("", false), "Plain text  ·  Empty");
         assert_eq!(summary("", true), "Markdown  ·  Empty");
+    }
+
+    #[test]
+    fn the_language_of_each_code_block_is_read_from_its_fence() {
+        let doc = "# T\n\n```rust\nfn main() {}\n```\n\ntext\n\n~~~python\nx = 1\n~~~\n\n```\nplain\n```\n\n  ```cpp title=\"a\"\nint x;\n  ```\n\n```rust,no_run\nlet a = 1;\n```\n";
+        assert_eq!(fence_words(doc), ["rust", "python", "cpp"]);
+        // A fence shown inside another kind of fence is text, not a block.
+        assert_eq!(fence_words("~~~md\n```java\n```\n~~~\n"), ["md"]);
+        assert!(fence_words("no code here").is_empty());
     }
 
     #[test]

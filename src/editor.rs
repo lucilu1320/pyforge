@@ -12,8 +12,11 @@ use egui::text_edit::TextEditState;
 use egui::{Align, Align2, Event, Id, Key, Layout, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::fonts;
+use crate::grammar;
+use crate::highlight::Colouring;
 use crate::highlight::{Highlighter, Hit};
 use crate::kind::Kind;
+use crate::lang::{self, Lang};
 use crate::text_ops as ops;
 use crate::widgets::{self, Env};
 
@@ -30,7 +33,12 @@ pub struct Buffer {
     pub text: String,
     pub dirty: bool,
     pub crlf: bool,
-    pub python: bool,
+    /// The language the file is written in.
+    pub lang: Lang,
+    /// How typing behaves in that language.
+    pub rules: ops::Rules,
+    /// How the text is coloured.
+    pub colouring: Colouring,
     /// Prose to be read, such as Markdown or a text file, not code.
     pub prose: bool,
     /// Whether the reading view is showing instead of the editor.
@@ -50,12 +58,8 @@ pub struct Buffer {
     deferred: Vec<Event>,
 }
 
-fn is_python(path: Option<&Path>) -> bool {
-    match path.and_then(|p| p.extension()).and_then(|e| e.to_str()) {
-        Some(e) => matches!(e.to_ascii_lowercase().as_str(), "py" | "pyw" | "pyi"),
-        None => true,
-    }
-}
+/// The largest file that is opened as text.
+const MAX_FILE: u64 = 8 * 1024 * 1024;
 
 impl Buffer {
     pub fn untitled(serial: u64, n: usize) -> Self {
@@ -70,7 +74,10 @@ impl Buffer {
             text: String::new(),
             dirty: false,
             crlf: false,
-            python: true,
+            // A new file with no name yet is taken to be Python.
+            lang: Lang::Python,
+            rules: ops::Rules::PYTHON,
+            colouring: Colouring::Python,
             prose: false,
             reading: false,
             hl: Highlighter::default(),
@@ -84,35 +91,43 @@ impl Buffer {
             last_sig: (0, 0, 0),
             deferred: Vec::new(),
         };
-        b.hl.sync(&b.text, true);
+        b.hl.sync(&b.text, b.colouring);
         b.saved_hash = b.hl.hash();
         b
     }
 
     pub fn open(serial: u64, path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        if bytes.len() > 8 * 1024 * 1024 {
+        // A named pipe or a device can be dropped on the window like any
+        // file, and reading one never ends. So only a regular file is read,
+        // and no more of it than the limit, however long it claims to be.
+        use std::io::Read;
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("not a regular file".into());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_FILE {
             return Err("file is larger than 8 MB".into());
         }
         let raw = String::from_utf8(bytes).map_err(|_| "not a UTF-8 text file".to_string())?;
         let crlf = raw.contains("\r\n");
         let text = if crlf { raw.replace("\r\n", "\n") } else { raw };
         let mut b = Self::untitled(serial, 1);
-        b.python = is_python(Some(path));
         b.title = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into());
-        // Prose is opened to be read; the toolbar switches to editing.
-        b.prose = Kind::of(&b.title, false) == Kind::Doc;
-        b.reading = b.prose;
-        // A name with no extension counts as Python, but not `LICENSE`.
-        b.python &= !b.prose;
         b.path = Some(path.to_path_buf());
         b.text = text;
         b.crlf = crlf;
+        b.classify();
+        // Prose is opened to be read; the toolbar switches to editing.
+        b.reading = b.prose;
         b.hl = Highlighter::default();
-        b.hl.sync(&b.text, b.python);
+        b.hl.sync(&b.text, b.colouring);
         b.saved_hash = b.hl.hash();
         b.pending = Some(((0, 0), Reveal::Caret));
         Ok(b)
@@ -128,7 +143,7 @@ impl Buffer {
             self.text.clone()
         };
         std::fs::write(&path, out).map_err(|e| e.to_string())?;
-        self.hl.sync(&self.text, self.python);
+        self.hl.sync(&self.text, self.colouring);
         self.saved_hash = self.hl.hash();
         self.dirty = false;
         Ok(())
@@ -139,16 +154,37 @@ impl Buffer {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".into());
-        self.python = is_python(Some(&path));
-        self.prose = Kind::of(&self.title, false) == Kind::Doc;
-        self.reading &= self.prose;
-        self.python &= !self.prose;
         self.path = Some(path);
+        self.classify();
+        // The view is not switched under the user while they are typing.
+        self.reading &= self.prose;
         self.hl = Highlighter::default();
     }
 
+    /// Works out what the file is from its name and its first line: whether
+    /// it is prose, what language it is in, and so how it is coloured and
+    /// how typing behaves in it.
+    fn classify(&mut self) {
+        let first_line = self.text.lines().next().unwrap_or("");
+        self.prose = Kind::of(&self.title, false) == Kind::Doc;
+        self.lang = if self.prose {
+            Lang::Other
+        } else {
+            Lang::of(&self.title, first_line)
+        };
+        self.colouring = match self.lang {
+            Lang::Python => Colouring::Python,
+            _ => grammar::for_file(&self.title, first_line)
+                .map_or(Colouring::Plain, Colouring::Grammar),
+        };
+        self.rules = ops::Rules {
+            comment: lang::comment_marker(&self.title, self.lang),
+            colon_blocks: self.lang == Lang::Python,
+        };
+    }
+
     pub fn goto_line(&mut self, line: usize) {
-        self.hl.sync(&self.text, self.python);
+        self.hl.sync(&self.text, self.colouring);
         let starts = self.hl.line_starts();
         let idx = line.saturating_sub(1).min(starts.len().saturating_sub(1));
         let c = ops::byte_to_char(&self.text, starts[idx]);
@@ -174,7 +210,7 @@ impl Buffer {
     }
 
     fn refresh_dirty(&mut self) {
-        self.hl.sync(&self.text, self.python);
+        self.hl.sync(&self.text, self.colouring);
         self.dirty = self.hl.hash() != self.saved_hash;
     }
 }
@@ -380,6 +416,7 @@ fn handle_keys(ui: &mut Ui, buf: &mut Buffer, page_rows: usize) -> bool {
     let mut sel = (range.secondary.index.0, range.primary.index.0);
     let mut touched = false;
     let mut left_for_egui = false;
+    let rules = buf.rules;
     let text = &mut buf.text;
 
     let mut keep = Vec::with_capacity(events.len());
@@ -404,7 +441,7 @@ fn handle_keys(ui: &mut Ui, buf: &mut Buffer, page_rows: usize) -> bool {
             } => match key {
                 Key::Enter if !m.shift => {
                     let c = delete_selection(text, sel);
-                    let c = ops::smart_newline(text, c);
+                    let c = ops::smart_newline(text, c, &rules);
                     sel = (c, c);
                     consumed = true;
                 }
@@ -425,7 +462,7 @@ fn handle_keys(ui: &mut Ui, buf: &mut Buffer, page_rows: usize) -> bool {
                     }
                 }
                 Key::Slash => {
-                    sel = ops::toggle_comment(text, sel);
+                    sel = ops::toggle_comment(text, sel, &rules);
                     consumed = true;
                 }
                 Key::D => {
@@ -520,7 +557,12 @@ pub fn show(
         buf.want_focus = false;
     }
 
-    buf.hl.sync(&buf.text, buf.python);
+    buf.hl.sync(&buf.text, buf.colouring);
+    if buf.hl.unfinished() {
+        // A slow grammar colours a long file a slice at a time, one slice a
+        // frame, so that the window never waits on it.
+        ui.ctx().request_repaint();
+    }
     let digits = buf.hl.line_count().to_string().len().max(2);
     let num_font = fonts::mono((font_size * 0.86).max(9.0));
     let gutter_w = (18.0 + digits as f32 * char_w + 16.0).round();
@@ -547,13 +589,13 @@ pub fn show(
                 let Buffer {
                     text,
                     hl,
-                    python,
+                    colouring,
                     id,
                     ..
                 } = buf;
-                let python = *python;
+                let colouring = *colouring;
                 let mut layouter = |ui: &Ui, s: &dyn egui::TextBuffer, _w: f32| {
-                    hl.layout(ui, s.as_str(), &t, &font, line_h, python)
+                    hl.layout(ui, s.as_str(), &t, &font, line_h, colouring)
                 };
                 let out = egui::TextEdit::multiline(text)
                     .id(*id)
@@ -815,12 +857,35 @@ mod tests {
         for name in ["README.md", "notes.txt", "LICENSE"] {
             let b = opened(name);
             assert!(b.prose && b.reading, "{name}");
-            assert!(!b.python, "{name}");
+            assert_ne!(b.lang, Lang::Python, "{name}");
         }
         for name in ["main.py", "requirements.txt", "pyproject.toml", "run.sh"] {
             let b = opened(name);
             assert!(!b.prose && !b.reading, "{name}");
         }
+    }
+
+    #[test]
+    fn a_file_gets_its_languages_colours_and_typing_rules() {
+        let java = opened("Main.java");
+        assert_eq!(java.lang, Lang::Java);
+        assert_eq!(java.rules.comment, Some("//"));
+        assert!(!java.rules.colon_blocks);
+        assert!(matches!(java.colouring, Colouring::Grammar(_)));
+
+        let python = opened("main.py");
+        assert_eq!(python.lang, Lang::Python);
+        assert_eq!(python.rules, ops::Rules::PYTHON);
+        assert!(matches!(python.colouring, Colouring::Python));
+
+        // A file nothing is known about is shown plain, with no rules.
+        let other = opened("data.unknownext");
+        assert_eq!(other.lang, Lang::Other);
+        assert_eq!(other.rules.comment, None);
+        assert!(matches!(other.colouring, Colouring::Plain));
+
+        // A name with no extension is no longer assumed to be Python.
+        assert_eq!(opened("Dockerfile").lang, Lang::Other);
     }
 
     #[test]

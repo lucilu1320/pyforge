@@ -4,6 +4,23 @@
 
 pub const INDENT: usize = 4;
 
+/// How typing behaves in a language.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rules {
+    /// What starts a line comment, if the language has line comments.
+    pub comment: Option<&'static str>,
+    /// Whether a line ending in `:` opens an indented block, and a line such
+    /// as `return` ends one. True of Python only.
+    pub colon_blocks: bool,
+}
+
+impl Rules {
+    pub const PYTHON: Rules = Rules {
+        comment: Some("#"),
+        colon_blocks: true,
+    };
+}
+
 pub fn char_to_byte(s: &str, ci: usize) -> usize {
     match s.char_indices().nth(ci) {
         Some((b, _)) => b,
@@ -59,7 +76,7 @@ pub fn closer_of(c: char) -> Option<char> {
 
 /// Enter: carry the indent down, add one level after `:`, and open a block
 /// when pressed between a bracket pair.
-pub fn smart_newline(text: &mut String, cur: usize) -> usize {
+pub fn smart_newline(text: &mut String, cur: usize, rules: &Rules) -> usize {
     let b = char_to_byte(text, cur);
     let ls = line_start(text, b);
     let prefix = &text[ls..b];
@@ -81,8 +98,15 @@ pub fn smart_newline(text: &mut String, cur: usize) -> usize {
 
     let mut add = String::from("\n");
     add.push_str(&indent);
-    let code = trimmed.split('#').next().unwrap_or("").trim_end();
-    if code.ends_with(':') {
+    // Look past a trailing comment to the code that ends the line.
+    let code = match rules.comment {
+        Some(marker) => trimmed.split(marker).next().unwrap_or(""),
+        None => trimmed,
+    }
+    .trim_end();
+    if !rules.colon_blocks {
+        // Only Python is laid out by colons and block-ending statements.
+    } else if code.ends_with(':') {
         add.push_str(&" ".repeat(INDENT));
     } else if ends_block(code.trim_start())
         && indent.len() >= INDENT
@@ -199,8 +223,21 @@ fn shift_lines(text: &mut String, sel: (usize, usize), add: bool) -> (usize, usi
 
 /// Ctrl+/ — comment or uncomment the touched lines as a block, aligned to the
 /// shallowest line so the comment column stays stable.
-pub fn toggle_comment(text: &mut String, sel: (usize, usize)) -> (usize, usize) {
+/// The longest run of characters that `a` and `b` both begin with.
+fn shared_start<'a>(a: &'a str, b: &str) -> &'a str {
+    let end = a
+        .char_indices()
+        .zip(b.chars())
+        .find(|((_, x), y)| x != y)
+        .map_or(a.len().min(b.len()), |((i, _), _)| i);
+    &a[..end]
+}
+
+pub fn toggle_comment(text: &mut String, sel: (usize, usize), rules: &Rules) -> (usize, usize) {
     let (a, z) = norm(sel);
+    let Some(marker) = rules.comment else {
+        return (a, z);
+    };
     let first = line_start(text, char_to_byte(text, a));
     let last = line_end(text, char_to_byte(text, z));
     let block = text[first..last].to_string();
@@ -209,12 +246,17 @@ pub fn toggle_comment(text: &mut String, sel: (usize, usize)) -> (usize, usize) 
     if meaningful.is_empty() {
         return (a, z);
     }
-    let all_commented = meaningful.iter().all(|l| l.trim_start().starts_with('#'));
+    let all_commented = meaningful
+        .iter()
+        .all(|l| l.trim_start().starts_with(marker));
+    // The marker goes where the indent the lines share ends. Taken from the
+    // whitespace itself and not from a count of bytes, so that it falls
+    // between characters even when lines are indented with different ones.
     let col = meaningful
         .iter()
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
+        .map(|l| &l[..l.len() - l.trim_start().len()])
+        .reduce(shared_start)
+        .map_or(0, str::len);
 
     let mut out = String::with_capacity(block.len() + lines.len() * 2);
     for (i, line) in lines.iter().enumerate() {
@@ -226,14 +268,15 @@ pub fn toggle_comment(text: &mut String, sel: (usize, usize)) -> (usize, usize) 
             continue;
         }
         if all_commented {
-            let at = line.find('#').unwrap_or(0);
-            let rest = &line[at + 1..];
+            let at = line.find(marker).unwrap_or(0);
+            let rest = &line[at + marker.len()..];
             let rest = rest.strip_prefix(' ').unwrap_or(rest);
             out.push_str(&line[..at]);
             out.push_str(rest);
         } else {
             out.push_str(&line[..col]);
-            out.push_str("# ");
+            out.push_str(marker);
+            out.push(' ');
             out.push_str(&line[col..]);
         }
     }
@@ -420,6 +463,23 @@ pub fn bracket_match(brackets: &[(usize, u8)], caret_byte: usize) -> Option<(usi
 mod tests {
     use super::*;
 
+    #[test]
+    fn commenting_lines_indented_with_different_spaces_splits_no_character() {
+        // The first line starts with an ideographic space, three bytes long.
+        // The second starts with two ordinary spaces and then one of those.
+        let original = "\u{3000}a = 1\n  \u{3000}b = 2";
+        let mut text = original.to_string();
+        let all = (0, text.chars().count());
+
+        toggle_comment(&mut text, all, &Rules::PYTHON);
+        // The lines share no indent, so the marker goes at the very start.
+        assert_eq!(text, "# \u{3000}a = 1\n#   \u{3000}b = 2");
+
+        let all = (0, text.chars().count());
+        toggle_comment(&mut text, all, &Rules::PYTHON);
+        assert_eq!(text, original);
+    }
+
     /// Runs `f` on text where `|` marks the caret, and renders the result the
     /// same way so expectations read like what you'd see on screen.
     fn at(src: &str, f: impl FnOnce(&mut String, usize) -> usize) -> String {
@@ -429,6 +489,53 @@ mod tests {
         let b = char_to_byte(&text, c);
         text.insert(b, '|');
         text
+    }
+
+    fn python_newline(text: &mut String, cur: usize) -> usize {
+        smart_newline(text, cur, &Rules::PYTHON)
+    }
+
+    /// A language with braces and `//` comments, such as Java or Rust.
+    const BRACES: Rules = Rules {
+        comment: Some("//"),
+        colon_blocks: false,
+    };
+
+    #[test]
+    fn comments_use_the_languages_own_marker() {
+        let mut t = "    int a = 1;\n        int b = 2;".to_string();
+        let n = t.chars().count();
+        toggle_comment(&mut t, (0, n), &BRACES);
+        assert_eq!(t, "    // int a = 1;\n    //     int b = 2;");
+        let n = t.chars().count();
+        toggle_comment(&mut t, (0, n), &BRACES);
+        assert_eq!(t, "    int a = 1;\n        int b = 2;");
+
+        // In a language with no line comments nothing happens.
+        let none = Rules {
+            comment: None,
+            colon_blocks: false,
+        };
+        let mut t = "{\"a\": 1}".to_string();
+        assert_eq!(toggle_comment(&mut t, (0, 3), &none), (0, 3));
+        assert_eq!(t, "{\"a\": 1}");
+    }
+
+    #[test]
+    fn a_colon_opens_a_block_only_where_the_language_says_so() {
+        let braces = |t: &mut String, c: usize| smart_newline(t, c, &BRACES);
+        assert_eq!(at("    case 1:|", braces), "    case 1:\n    |");
+        assert_eq!(at("    return x;|", braces), "    return x;\n    |");
+        assert_eq!(at("    return|", braces), "    return\n    |");
+        // Brackets still open a block in every language.
+        assert_eq!(at("void f() {|}", braces), "void f() {\n    |\n}");
+        // A `#` is not a comment here, so it does not hide the end of the line.
+        assert_eq!(at("    x = a # b:|", braces), "    x = a # b:\n    |");
+        // Python is unchanged, and its comments are still looked past.
+        assert_eq!(
+            at("    if x:  # why|", python_newline),
+            "    if x:  # why\n        |"
+        );
     }
 
     fn typed(src: &str, keys: &str) -> String {
@@ -442,27 +549,27 @@ mod tests {
 
     #[test]
     fn newline_keeps_indent_and_opens_blocks() {
-        assert_eq!(at("    x = 1|", smart_newline), "    x = 1\n    |");
-        assert_eq!(at("def f():|", smart_newline), "def f():\n    |");
+        assert_eq!(at("    x = 1|", python_newline), "    x = 1\n    |");
+        assert_eq!(at("def f():|", python_newline), "def f():\n    |");
         assert_eq!(
-            at("    if x:  # why|", smart_newline),
+            at("    if x:  # why|", python_newline),
             "    if x:  # why\n        |"
         );
     }
 
     #[test]
     fn newline_steps_out_after_block_enders() {
-        assert_eq!(at("    return x|", smart_newline), "    return x\n|");
-        assert_eq!(at("        pass|", smart_newline), "        pass\n    |");
+        assert_eq!(at("    return x|", python_newline), "    return x\n|");
+        assert_eq!(at("        pass|", python_newline), "        pass\n    |");
         assert_eq!(
-            at("    returned = 1|", smart_newline),
+            at("    returned = 1|", python_newline),
             "    returned = 1\n    |"
         );
     }
 
     #[test]
     fn newline_between_brackets_opens_a_block() {
-        assert_eq!(at("x = [|]", smart_newline), "x = [\n    |\n]");
+        assert_eq!(at("x = [|]", python_newline), "x = [\n    |\n]");
     }
 
     #[test]
@@ -523,10 +630,10 @@ mod tests {
     fn comments_toggle_as_a_block() {
         let mut t = "    a = 1\n        b = 2".to_string();
         let n = t.chars().count();
-        toggle_comment(&mut t, (0, n));
+        toggle_comment(&mut t, (0, n), &Rules::PYTHON);
         assert_eq!(t, "    # a = 1\n    #     b = 2");
         let n = t.chars().count();
-        toggle_comment(&mut t, (0, n));
+        toggle_comment(&mut t, (0, n), &Rules::PYTHON);
         assert_eq!(t, "    a = 1\n        b = 2");
     }
 

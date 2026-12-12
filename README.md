@@ -80,6 +80,10 @@ files in the Finder, and opens a single file without needing a folder. To make
 it the app that opens `.py` files on a double-click, choose **Get Info** on any
 `.py` file, pick PyForge under **Open with**, and click **Change All**.
 
+A file opened this way while PyForge is closed is shown on its own, with the
+sidebar hidden, unless it belongs to the folder you had open last. Your project
+is left as it was, and comes back the next time you start PyForge by itself.
+
 The app is signed ad hoc, which is enough for the Mac that built it. It is not
 notarised, so a copy sent to another Mac will be blocked by Gatekeeper. Build it
 on each Mac instead.
@@ -109,19 +113,54 @@ cargo run --release
 
 ### What is in it
 
-The editor colours Python, numbers the lines, highlights the current line and
-the matching bracket, and draws indent guides. It has undo and redo, tabs, and
-find and replace.
+The editor numbers the lines, highlights the current line and the matching
+bracket, and draws indent guides. It has undo and redo, tabs, and find and
+replace.
 
-Typing follows Python's shape. A new line keeps its indent, gains a level after
-`:` and loses one after `return`, `pass`, `break`, `continue` or `raise`.
-Brackets and quotes close themselves, and typing the closing character steps
-over it. Typing a bracket or quote with text selected wraps the selection. Tab
-and Shift+Tab indent and dedent a block, and Backspace in leading whitespace
-removes a whole indent level.
+PyForge is built for Python and also works in six other languages:
 
-Programs run with `python -u`, so output appears as it is printed. The output
-pane colours each line by what it is. In a traceback, the `File` lines are blue
+| Language | Coloured | Run does this |
+| --- | --- | --- |
+| Python | yes | `python -u file.py` |
+| Java | yes | `java File.java`, which needs JDK 11 or newer |
+| C | yes | compiles with `cc`, then runs the program |
+| C++ | yes | compiles with `c++ -std=c++17`, then runs the program |
+| Rust | yes | `cargo run` inside a Cargo project, otherwise `rustc` and then the program |
+| Ruby | yes | `ruby file.rb` |
+| Shell | yes | `bash file.sh`, or `zsh` for a `.zsh` file |
+| JSON | yes | not run |
+
+Many other kinds of file are coloured as well, YAML, JavaScript and Makefiles
+among them, without being run. The status pill at the bottom right names the
+language of the file in front.
+
+PyForge runs a file with the tools already on your machine and installs none
+itself. When one is missing, the output pane says which, and how to get it on
+your system:
+
+| Language | Needs | Usual way to get it |
+| --- | --- | --- |
+| Python | Python 3 | [python.org/downloads](https://www.python.org/downloads/) |
+| Java | a JDK, version 11 or newer | [adoptium.net](https://adoptium.net). Ubuntu or Debian: `sudo apt install default-jdk` |
+| C, C++ | `cc` and `c++`, or `clang`, or `gcc` | macOS: `xcode-select --install`. Ubuntu or Debian: `sudo apt install build-essential`. Windows: [MSYS2](https://www.msys2.org) |
+| Rust | `rustc`, and `cargo` for a project | [rustup.rs](https://rustup.rs) |
+| Ruby | `ruby` | On the Mac this was written on, macOS includes it. Ubuntu or Debian: `sudo apt install ruby`. Windows: [rubyinstaller.org](https://rubyinstaller.org) |
+| Shell | `bash`, or `zsh` for a `.zsh` file | macOS and Linux include them. Windows: [Git for Windows](https://gitforwindows.org) |
+
+Typing follows the language. In Python a new line keeps its indent, gains a
+level after `:` and loses one after `return`, `pass`, `break`, `continue` or
+`raise`. In the others a new line keeps its indent. Toggle Comment uses the
+language's own marker, `#` or `//`. In every language brackets and quotes close
+themselves, typing the closing character steps over it, and pressing Return
+between a pair of brackets opens a block. Typing a bracket or quote with text
+selected wraps the selection. Tab and Shift+Tab indent and dedent a block, and
+Backspace in leading whitespace removes a whole indent level. The indent is
+four spaces in every language.
+
+Output appears as it is printed. A program compiled for a run is built into
+PyForge's own cache folder and deleted when the run ends. The output
+pane colours each line by what it is. A compiler's error is red on a red wash
+and clicking it jumps to the line it names. In a traceback, the `File` lines are blue
 and can be clicked, the quoted source is plain, and the line naming the error is
 red on a red wash. Warnings are yellow, debug-level log lines are dimmed, and the
 header says in green or red how the run ended.
@@ -131,7 +170,9 @@ the folder you are working in. Every entry has an icon in the colour of its
 kind: folders blue, Python yellow, prose teal, settings purple, other code
 orange. Tabs carry the same icon. Names starting with a dot sort last and are
 dimmed. The sidebar creates, renames and deletes files from its right-click
-menu.
+menu. Open files that are not in the folder are listed above it, under
+**Other Open Files**, each with the name of the folder it lives in, so the
+sidebar never shows a file under a folder it does not belong to.
 **Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
 palette (`Ctrl+Shift+P`) lists every action.
 
@@ -244,11 +285,23 @@ On macOS it has been built and started on an Apple Silicon Mac, where the glass
 shaders compiled without error. On Windows it has only been built and
 unit-tested, not used.
 
+Running Java, C, C++, Rust, Ruby and shell files has been checked on macOS
+only, by a test that builds and runs a real program in each. On Linux it should
+behave the same. On Windows the C and C++ compilers PyForge looks for (`cc`,
+`clang`, `gcc`) are usually not installed, and shell scripts need `bash`.
+Stop ends a program together with everything it started. On Windows that part
+is written but has never been tried on a real machine.
+
 Not yet exercised by hand: drag and drop, middle-click to close a tab, and
 dragging the edge of the sidebar or output to resize them.
 
 Limits worth knowing before you rely on it:
 
+- Languages other than Python are coloured by a grammar, which is slower than
+  PyForge's own Python tokenizer. Typing stays quick. A long file is coloured
+  a slice at a time, so its colours fill in from the top over a moment after
+  it opens, and the window does not wait for them. A line over 1,000
+  characters, and any file over 4 MB, is shown without colours.
 - Cost grows with file length. On a slow test machine a 6,300-line file costs
   about 4 ms per frame and 12 ms per keystroke. Ordinary files are far below
   that.

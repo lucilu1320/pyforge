@@ -65,6 +65,24 @@ fn config_file() -> PathBuf {
         .join("session.conf")
 }
 
+/// A folder of PyForge's own for files it can make again, such as programs
+/// compiled for a run. It is inside the user's home, not the shared temporary
+/// folder, where another user of the machine could swap a file under us.
+pub fn cache_dir() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        Some(home_dir().join("Library").join("Caches"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(home_dir().join(".cache")))
+    };
+    base.unwrap_or_else(home_dir).join("pyforge")
+}
+
 /// One `key=path` line, or nothing when the path cannot be stored safely.
 ///
 /// The file holds one entry per line, so a path containing a line break would

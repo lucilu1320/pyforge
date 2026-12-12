@@ -13,14 +13,46 @@ use std::sync::Arc;
 use egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
 use egui::{FontId, Galley, Ui};
 
+use crate::grammar::{Colourer, Grammar};
 use crate::lexer::{self, Span};
 use crate::theme::Theme;
+
+/// How a file's text is coloured.
+#[derive(Clone, Copy)]
+pub enum Colouring {
+    /// By PyForge's own Python tokenizer.
+    Python,
+    /// By a grammar, for every other language that has one.
+    Grammar(Grammar),
+    /// Not at all.
+    Plain,
+}
+
+impl Colouring {
+    /// Tells the three apart when deciding whether a laid-out job is stale.
+    fn tag(self) -> u8 {
+        match self {
+            Colouring::Python => 0,
+            Colouring::Grammar(_) => 1,
+            Colouring::Plain => 2,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Highlighter {
     text_hash: u64,
     primed: bool,
     spans: Vec<Span>,
+    /// Remembers each line's colours, so a grammar only redoes changed lines.
+    colourer: Colourer,
+    /// Whether the colourer ran out of time on this text and has more to do.
+    unfinished: bool,
+    /// How the text was last coloured (`Colouring::tag`).
+    how: u8,
+    /// Counts the times the colours were worked out, so that a job laid out
+    /// from colours that have since moved on is known to be stale.
+    pass: u64,
     brackets: Vec<(usize, u8)>,
     line_starts: Vec<usize>,
     /// The job for the current text and appearance, rebuilt only on change.
@@ -35,24 +67,48 @@ fn hash_of(text: &str) -> u64 {
 }
 
 impl Highlighter {
+    /// Whether colouring ran out of time and has more to do on this text.
+    /// While it has, `sync` wants calling again, which a repaint does.
+    pub fn unfinished(&self) -> bool {
+        self.unfinished
+    }
+
     /// Re-analyse if the text changed. Cheap to call every frame.
-    pub fn sync(&mut self, text: &str, python: bool) {
+    pub fn sync(&mut self, text: &str, how: Colouring) {
+        self.sync_within(text, how, crate::grammar::BUDGET);
+    }
+
+    /// Like `sync`, with the time colouring may take given by the caller.
+    pub fn sync_within(&mut self, text: &str, how: Colouring, budget: std::time::Duration) {
         let h = hash_of(text);
-        if self.primed && h == self.text_hash {
+        // Nothing to do for text already seen, unless it is now to be
+        // coloured another way, or its colouring ran out of time last call.
+        if self.primed && h == self.text_hash && self.how == how.tag() && !self.unfinished {
             return;
         }
         self.primed = true;
         self.text_hash = h;
-        if python {
-            self.spans = lexer::lex(text);
-            self.brackets = lexer::code_brackets(&self.spans, text);
-        } else {
-            self.spans.clear();
-            self.brackets = text
-                .bytes()
-                .enumerate()
-                .filter(|(_, b)| matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}'))
-                .collect();
+        self.how = how.tag();
+        self.pass = self.pass.wrapping_add(1);
+        self.unfinished = false;
+        match how {
+            Colouring::Python => {
+                self.spans = lexer::lex(text);
+                self.brackets = lexer::code_brackets(&self.spans, text);
+            }
+            Colouring::Grammar(grammar) => {
+                self.spans = self.colourer.spans_within(grammar, text, budget);
+                self.unfinished = self.colourer.unfinished();
+                self.brackets = lexer::code_brackets(&self.spans, text);
+            }
+            Colouring::Plain => {
+                self.spans.clear();
+                self.brackets = text
+                    .bytes()
+                    .enumerate()
+                    .filter(|(_, b)| matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}'))
+                    .collect();
+            }
         }
         self.line_starts.clear();
         self.line_starts.push(0);
@@ -83,15 +139,16 @@ impl Highlighter {
         theme: &Theme,
         font: &FontId,
         line_height: f32,
-        python: bool,
+        how: Colouring,
     ) -> Arc<Galley> {
-        self.sync(text, python);
+        self.sync(text, how);
         let mut k = DefaultHasher::new();
         self.text_hash.hash(&mut k);
+        self.pass.hash(&mut k);
         font.size.to_bits().hash(&mut k);
         line_height.to_bits().hash(&mut k);
         theme.dark().hash(&mut k);
-        python.hash(&mut k);
+        how.tag().hash(&mut k);
         let key = k.finish();
 
         if self.job.is_none() || self.job_key != key {
@@ -203,6 +260,55 @@ pub fn find_all(text: &str, needle: &str, case_sensitive: bool) -> Vec<Hit> {
 }
 
 #[cfg(test)]
+mod colouring_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_same_text_is_coloured_again_when_its_language_changes() {
+        // As when a file is saved under a name with another ending.
+        let text = "x = 1  # note\n";
+        let mut hl = Highlighter::default();
+        hl.sync(text, Colouring::Python);
+        assert!(!hl.spans.is_empty());
+        hl.sync(text, Colouring::Plain);
+        assert!(hl.spans.is_empty());
+    }
+
+    #[test]
+    fn colouring_left_unfinished_is_taken_up_again_on_the_same_text() {
+        let rust = crate::grammar::for_file("a.rs", "").expect("a Rust grammar");
+        let text: String = (0..20).map(|i| format!("let v{i} = \"s\";\n")).collect();
+        let mut whole = Highlighter::default();
+        whole.sync_within(&text, Colouring::Grammar(rust), Duration::MAX);
+        assert!(!whole.unfinished());
+
+        // The text has not changed between calls, and each call must still
+        // go on with the colouring instead of taking the work as done.
+        let mut hl = Highlighter::default();
+        let mut calls = 0;
+        loop {
+            hl.sync_within(&text, Colouring::Grammar(rust), Duration::ZERO);
+            calls += 1;
+            if !hl.unfinished() {
+                break;
+            }
+            assert!(calls < 100, "colouring never finished");
+        }
+        assert_eq!(calls, 20);
+        assert_eq!(hl.spans.len(), whole.spans.len());
+        assert!(
+            hl.spans
+                .iter()
+                .zip(&whole.spans)
+                .all(|(a, b)| (a.start, a.end, a.tok) == (b.start, b.end, b.tok))
+        );
+        // Brackets are found once the colours say what is code.
+        assert_eq!(hl.brackets(), whole.brackets());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::find_all;
 
@@ -250,10 +356,10 @@ mod perf {
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
             {
                 let t = Instant::now();
-                hl.layout(ui, &src, &theme, &font, 21.0, true);
+                hl.layout(ui, &src, &theme, &font, 21.0, Colouring::Python);
                 cold = t.elapsed();
                 let t = Instant::now();
-                hl.layout(ui, &src, &theme, &font, 21.0, true);
+                hl.layout(ui, &src, &theme, &font, 21.0, Colouring::Python);
                 warm = t.elapsed();
                 {
                     let n = hl.job.as_ref().map_or(0, |j| j.sections.len());
@@ -276,7 +382,7 @@ mod perf {
                 let mut edited = src.clone();
                 edited.insert(src.len() / 2, 'x');
                 let t = Instant::now();
-                hl.layout(ui, &edited, &theme, &font, 21.0, true);
+                hl.layout(ui, &edited, &theme, &font, 21.0, Colouring::Python);
                 edit = t.elapsed();
             }
         });

@@ -94,6 +94,24 @@ fn read_dir(path: &Path, open: &HashSet<PathBuf>) -> Vec<Node> {
     out
 }
 
+/// Whether `path` is somewhere inside `folder`, going by where each really
+/// is, so that a symbolic link or a `..` in either does not hide it.
+pub fn contains(folder: &Path, path: &Path) -> bool {
+    real(path).starts_with(real(folder))
+}
+
+/// Where a path really is. A file that does not exist yet is placed by the
+/// folder it would be in.
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .ok()
+        .or_else(|| {
+            let folder = std::fs::canonicalize(path.parent()?).ok()?;
+            Some(folder.join(path.file_name()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Orders one folder's entries for the sidebar.
 fn sort(nodes: &mut [Node]) {
     nodes.sort_by(|a, b| {
@@ -346,6 +364,37 @@ mod tests {
             open: false,
             kids: None,
         }
+    }
+
+    #[test]
+    fn a_path_is_inside_a_folder_by_where_it_really_is() {
+        let base = std::env::temp_dir().join(format!("pyforge-contains-{}", std::process::id()));
+        let project = base.join("project");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::create_dir_all(base.join("project-two")).unwrap();
+        std::fs::write(project.join("src").join("main.py"), "").unwrap();
+        std::fs::write(base.join("notes.md"), "").unwrap();
+        std::fs::write(base.join("project-two").join("a.py"), "").unwrap();
+
+        assert!(contains(&project, &project.join("src").join("main.py")));
+        assert!(contains(&project, &project.join("src")));
+        // Reached by a roundabout route, it is still the same place.
+        assert!(contains(
+            &project,
+            &project.join("src").join("..").join("src").join("main.py")
+        ));
+        assert!(contains(
+            &base.join("project").join("src").join(".."),
+            &project.join("src").join("main.py")
+        ));
+        // A file that does not exist yet, but would be inside.
+        assert!(contains(&project, &project.join("new.py")));
+
+        assert!(!contains(&project, &base.join("notes.md")));
+        assert!(!contains(&project, &base));
+        // A folder whose name merely starts the same is a different folder.
+        assert!(!contains(&project, &base.join("project-two").join("a.py")));
+        assert!(!contains(&project, &project.join("..").join("notes.md")));
     }
 
     #[test]

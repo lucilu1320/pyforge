@@ -8,11 +8,30 @@
 use super::*;
 
 const TOP_INSET: f32 = EDGE + BAR_H + 10.0;
-/// Where the icon starts in the title bar: clear of the window buttons, where
-/// the system would put the first letter of the title.
+/// The room the window buttons take at the left of the title bar on macOS.
+/// The icon and the title keep clear of it, and of as much on the right, so
+/// that they can sit in the middle.
 const TITLE_LEFT: f32 = 82.0;
 /// Side of the icon's tile in the title bar.
 const TITLE_ICON: f32 = 16.0;
+/// Space between the icon and the title beside it.
+const TITLE_GAP: f32 = 7.0;
+
+/// How wide the icon and title together may be in a title bar.
+fn title_room(bar: Rect) -> f32 {
+    (bar.width() - 2.0 * TITLE_LEFT).max(0.0)
+}
+
+/// Where the icon starts, for an icon and title `width` wide together: in
+/// the middle of the bar, as the system places a window's title. That reads
+/// right with the window buttons showing and with them hidden, in full
+/// screen, where a title parked beside the buttons is left beside nothing.
+fn title_left(bar: Rect, width: f32) -> f32 {
+    (bar.center().x - width * 0.5).max(bar.left() + TITLE_LEFT)
+}
+/// How many open files from outside the folder the sidebar lists before
+/// that list scrolls.
+const ELSEWHERE_ROWS: usize = 5;
 /// Side of the icon's tile on the start screen.
 const WELCOME_ICON: f32 = 40.0;
 const FIND_QUERY: &str = "find.query";
@@ -218,7 +237,7 @@ impl App {
         let side = motion::spring(
             &ctx,
             Id::unique("layout.side"),
-            if self.settings.sidebar { 1.0 } else { 0.0 },
+            if self.sidebar_shown() { 1.0 } else { 0.0 },
             motion::FLUID,
         );
         let outp = motion::spring(
@@ -605,7 +624,7 @@ impl App {
                 } else if b.dirty {
                     p.circle_filled(slot.center(), 3.2, t.label2);
                 } else {
-                    let kind = if b.python {
+                    let kind = if b.lang == Lang::Python {
                         Kind::Python
                     } else {
                         Kind::of(&b.title, false)
@@ -656,22 +675,142 @@ impl App {
         child.set_opacity(presence);
         let cp = child.painter().clone();
 
-        let head = Rect::from_min_size(inner.min, vec2(inner.width(), 32.0));
         let root = self.explorer.root.clone();
-        let name = root
-            .as_ref()
-            .and_then(|r| r.file_name())
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "No Folder".to_string());
-        widgets::label(
-            &cp,
-            pos2(head.left() + 8.0, head.center().y),
-            &name,
-            fonts::strong(13.0),
-            if root.is_some() { t.label } else { t.label2 },
-            head.width() - 48.0,
-        );
+        let active = self.active;
+        let mut out: Vec<Action> = Vec::new();
+        let mut top = inner.top();
+
+        // Open files that the tree cannot show, because they are not in the
+        // folder or there is no folder. Listing them keeps the sidebar true
+        // to where the file in front really is.
+        let elsewhere: Vec<(usize, String, PathBuf, Kind)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| match (&b.path, &root) {
+                (Some(path), Some(root)) => !path.starts_with(root),
+                _ => true,
+            })
+            .map(|(i, b)| {
+                let kind = if b.lang == Lang::Python {
+                    Kind::Python
+                } else {
+                    Kind::of(&b.title, false)
+                };
+                (i, b.title.clone(), b.path.clone().unwrap_or_default(), kind)
+            })
+            .collect();
+        if !elsewhere.is_empty() {
+            let caption = if root.is_some() {
+                "Other Open Files"
+            } else {
+                "Open Files"
+            };
+            widgets::label(
+                &cp,
+                pos2(inner.left() + 8.0, top + 14.0),
+                caption,
+                fonts::ui(11.5),
+                t.label3,
+                inner.width() - 16.0,
+            );
+            top += 28.0;
+            // A long list scrolls in its own space and leaves room for the tree.
+            let rows = elsewhere.len().min(ELSEWHERE_ROWS) as f32;
+            let area = Rect::from_min_size(
+                pos2(inner.left(), top),
+                vec2(inner.width(), rows * (explorer::ROW_H + 1.0)),
+            );
+            let mut eui =
+                widgets::child(&mut child, area, Layout::top_down(Align::Min), "elsewhere");
+            eui.set_clip_rect(area.intersect(ui.clip_rect()));
+            egui::ScrollArea::vertical()
+                .id_salt("elsewhere")
+                .auto_shrink([false, false])
+                .show(&mut eui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
+                    for (i, title, path, kind) in &elsewhere {
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), explorer::ROW_H),
+                            Sense::hover(),
+                        );
+                        let resp = widgets::row(
+                            ui,
+                            &self.env,
+                            r,
+                            ("elsewhere", *i),
+                            8.0,
+                            *i == active,
+                            Sense::click(),
+                        );
+                        if ui.is_rect_visible(r) {
+                            let p = ui.painter();
+                            let cy = r.center().y;
+                            icon::file(p, pos2(r.left() + 16.0, cy), *kind, t.kind(*kind));
+                            // The folder it lives in, dimmed, at the right.
+                            let place = path
+                                .parent()
+                                .and_then(|d| d.file_name())
+                                .map(|d| d.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            let g = widgets::elided(
+                                p,
+                                &place,
+                                fonts::ui(11.5),
+                                t.label3,
+                                r.width() * 0.38,
+                            );
+                            let place_w = g.size().x;
+                            p.galley(
+                                pos2(r.right() - 8.0 - place_w, cy - g.size().y * 0.5),
+                                g,
+                                t.label3,
+                            );
+                            widgets::label(
+                                p,
+                                pos2(r.left() + 28.0, cy),
+                                title,
+                                fonts::ui(13.0),
+                                t.label,
+                                r.width() - 28.0 - 8.0 - place_w - 10.0,
+                            );
+                        }
+                        if resp.clicked() {
+                            out.push(Action::SelectTab(*i));
+                        }
+                        if !path.as_os_str().is_empty() {
+                            resp.on_hover_text(path.display().to_string());
+                        }
+                    }
+                });
+            top = area.bottom() + 6.0;
+            if root.is_some() {
+                cp.line_segment(
+                    [
+                        pos2(inner.left() + 8.0, top),
+                        pos2(inner.right() - 8.0, top),
+                    ],
+                    Stroke::new(1.0_f32, t.separator),
+                );
+                top += 5.0;
+            }
+        }
+
+        let head = Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), 32.0));
+        let list = Rect::from_min_max(pos2(inner.left(), head.bottom() + 4.0), inner.max);
         if let Some(root) = &root {
+            let name = root
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            widgets::label(
+                &cp,
+                pos2(head.left() + 8.0, head.center().y),
+                &name,
+                fonts::strong(13.0),
+                t.label,
+                head.width() - 48.0,
+            );
             let plus = Rect::from_min_size(
                 pos2(head.right() - 28.0, head.top() + 2.0),
                 Vec2::splat(28.0),
@@ -687,40 +826,12 @@ impl App {
             )
             .clicked()
             {
-                self.queue.push(Action::NewFilePrompt(root.clone()));
+                out.push(Action::NewFilePrompt(root.clone()));
             }
-        }
 
-        let list = Rect::from_min_max(pos2(inner.left(), head.bottom() + 4.0), inner.max);
-        if root.is_none() {
-            let c = list.center();
-            widgets::text(
-                &cp,
-                pos2(c.x, c.y - 26.0),
-                Align2::CENTER_CENTER,
-                "Open a folder to browse its files.",
-                fonts::ui(12.5),
-                t.label2,
-            );
-            let b = Rect::from_center_size(pos2(c.x, c.y + 10.0), vec2(128.0, 30.0));
-            if widgets::push_button(
-                &child,
-                &self.env,
-                b,
-                "sb.open",
-                "Open Folder…",
-                Btn::Glass,
-                presence,
-            )
-            .clicked()
-            {
-                self.queue.push(Action::OpenFolderDialog);
-            }
-        } else {
             let mut lui = widgets::child(&mut child, list, Layout::top_down(Align::Min), "tree");
             lui.set_clip_rect(list.intersect(ui.clip_rect()));
             let active = self.tabs.get(self.active).and_then(|b| b.path.clone());
-            let mut out = Vec::new();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(&mut lui, |ui| {
@@ -728,8 +839,56 @@ impl App {
                     self.explorer
                         .show(ui, &self.env, active.as_deref(), &mut out);
                 });
-            self.queue.extend(out);
+        } else {
+            // No folder is open. Offer to open one, and to go back to the
+            // one that was open before this visit.
+            let last = self.settings.project.clone().filter(|p| p.is_dir());
+            let (mut y, centred) = if elsewhere.is_empty() {
+                widgets::label(
+                    &cp,
+                    pos2(head.left() + 8.0, head.center().y),
+                    "No Folder",
+                    fonts::strong(13.0),
+                    t.label2,
+                    head.width() - 16.0,
+                );
+                let c = list.center();
+                widgets::text(
+                    &cp,
+                    pos2(c.x, c.y - 26.0),
+                    Align2::CENTER_CENTER,
+                    "Open a folder to browse its files.",
+                    fonts::ui(12.5),
+                    t.label2,
+                );
+                (c.y - 5.0, true)
+            } else {
+                (top + 8.0, false)
+            };
+            let width = if centred { 128.0 } else { inner.width() - 16.0 };
+            let button = |label: &str, salt: &str, y: f32| {
+                let b = Rect::from_center_size(
+                    pos2(inner.center().x, y + 15.0),
+                    vec2(width.max(128.0), 30.0),
+                );
+                widgets::push_button(&child, &self.env, b, salt, label, Btn::Glass, presence)
+                    .clicked()
+            };
+            if button("Open Folder…", "sb.open", y) {
+                out.push(Action::OpenFolderDialog);
+            }
+            y += 38.0;
+            if let Some(last) = last.as_deref().filter(|_| !centred) {
+                let name = last
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if button(&format!("Reopen {name}"), "sb.reopen", y) {
+                    out.push(Action::ReopenSession);
+                }
+            }
         }
+        self.queue.extend(out);
 
         // Drag the trailing edge to resize.
         let grip = Rect::from_min_max(
@@ -884,8 +1043,10 @@ impl App {
                     for i in range {
                         let line = &self.runner.lines[i];
                         let tone = tone::tone(line.stream, &line.text);
-                        let link = if tone == Tone::Link {
-                            parse_trace(&line.text)
+                        // Anything a tool wrote about the code may point at a
+                        // place in a file: a traceback, a compiler's error.
+                        let link = if line.stream == Stream::Err {
+                            jump_target(&line.text, self.runner.dir.as_deref())
                         } else {
                             None
                         };
@@ -1261,7 +1422,16 @@ impl App {
             format!("Line {}, Column {}  ·  {} selected", b.line, b.col, z - a)
         };
         let searching = self.python_rx.is_some();
-        let py = if self.python.is_some() && !self.python_version.is_empty() {
+        // For Python the pill reports the interpreter. For anything else it
+        // names the language the file is in.
+        let is_python = b.lang == Lang::Python;
+        let py = if !is_python {
+            match (b.lang.label(), b.colouring) {
+                ("", Colouring::Grammar(grammar)) => grammar.name().to_string(),
+                ("", _) => "Plain Text".to_string(),
+                (label, _) => label.to_string(),
+            }
+        } else if self.python.is_some() && !self.python_version.is_empty() {
             self.python_version.clone()
         } else if self.python.is_some() || searching {
             "Python".to_string()
@@ -1270,7 +1440,11 @@ impl App {
         };
         let font = fonts::ui(11.5);
         let w1 = widgets::text_width(&p, &pos, font.clone());
-        let mark = if self.python.is_some() { 11.0 } else { 0.0 };
+        let mark = if is_python && self.python.is_some() {
+            11.0
+        } else {
+            0.0
+        };
         let w2 = widgets::text_width(&p, &py, font.clone()) + mark;
         let h = 26.0;
         let total = 12.0 + w1 + 12.0 + 1.0 + 12.0 + w2 + 12.0;
@@ -1307,7 +1481,7 @@ impl App {
         let r1 = ui.interact(seg1, Id::unique("status.pos"), Sense::click());
         let r2 = ui.interact(seg2, Id::unique("status.py"), Sense::click());
         let c1 = if r1.hovered() { t.label } else { t.label2 };
-        let warn = self.python.is_none() && !searching;
+        let warn = is_python && self.python.is_none() && !searching;
         let c2 = if warn {
             t.orange
         } else if r2.hovered() {
@@ -1338,10 +1512,11 @@ impl App {
             self.queue.push(Action::GotoLinePrompt);
         }
         let tip = match &self.python {
+            _ if !is_python => format!("Language: {py}"),
             Some(p) => format!("Interpreter: {}", p.display()),
             None => "Choose a Python interpreter".to_string(),
         };
-        if r2.on_hover_text(tip).clicked() {
+        if r2.on_hover_text(tip).clicked() && is_python {
             self.queue.push(Action::PickInterpreter);
         }
     }
@@ -1356,20 +1531,29 @@ impl App {
         let ctx = ui.ctx();
         let focused = ctx.input(|i| i.focused);
         let p = ui.painter().with_clip_rect(bar);
-        let tile = Rect::from_min_size(
-            pos2(bar.left() + TITLE_LEFT, bar.center().y - TITLE_ICON * 0.5),
-            vec2(TITLE_ICON, TITLE_ICON),
-        );
         // Like the system's title, both fade while another window is in front.
-        self.logo.paint(&p, tile, if focused { 1.0 } else { 0.5 });
-        let text_left = tile.right() + 7.0;
-        widgets::label(
+        let color = if focused { t.label } else { t.label3 };
+        let text = widgets::elided(
             &p,
-            pos2(text_left, bar.center().y),
             &self.title,
             fonts::strong(13.0),
-            if focused { t.label } else { t.label3 },
-            bar.right() - EDGE - text_left,
+            color,
+            title_room(bar) - TITLE_ICON - TITLE_GAP,
+        );
+        // On a whole point, so the icon is not drawn across two pixels.
+        let left = title_left(bar, TITLE_ICON + TITLE_GAP + text.size().x).round();
+        let tile = Rect::from_min_size(
+            pos2(left, bar.center().y - TITLE_ICON * 0.5),
+            vec2(TITLE_ICON, TITLE_ICON),
+        );
+        self.logo.paint(&p, tile, if focused { 1.0 } else { 0.5 });
+        p.galley(
+            pos2(
+                tile.right() + TITLE_GAP,
+                bar.center().y - text.size().y * 0.5,
+            ),
+            text,
+            color,
         );
 
         // The system's bar takes a drag or a double-click here before the app
@@ -1567,5 +1751,31 @@ impl App {
                     color.gamma_multiply(fade),
                 );
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_sits_in_the_middle_and_keeps_clear_of_the_window_buttons() {
+        let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 32.0));
+        // A short title is centred.
+        assert_eq!(title_left(bar, 100.0), 450.0);
+        // The widest that fits is as far from the right edge as from the left.
+        assert_eq!(title_room(bar), 1000.0 - 2.0 * TITLE_LEFT);
+        assert_eq!(title_left(bar, title_room(bar)), TITLE_LEFT);
+        // Anything wider is held at the buttons, never under them.
+        assert_eq!(title_left(bar, 5000.0), TITLE_LEFT);
+
+        // The bar need not start at the window's corner.
+        let moved = Rect::from_min_size(pos2(40.0, 0.0), vec2(600.0, 32.0));
+        assert_eq!(title_left(moved, 200.0), 240.0);
+        assert_eq!(title_left(moved, 5000.0), 40.0 + TITLE_LEFT);
+
+        // A bar too narrow for anything leaves no room, not negative room.
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 32.0));
+        assert_eq!(title_room(narrow), 0.0);
     }
 }

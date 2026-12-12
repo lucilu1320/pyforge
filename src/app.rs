@@ -13,7 +13,9 @@ use crate::editor::{self, Buffer, Find};
 use crate::explorer::{self, Explorer};
 use crate::fonts;
 use crate::glass::Glass;
+use crate::highlight::Colouring;
 use crate::kind::Kind;
+use crate::lang::Lang;
 use crate::logo::Logo;
 use crate::motion;
 use crate::overlays::{
@@ -37,6 +39,8 @@ pub enum Action {
     OpenFolderDialog,
     OpenPath(PathBuf),
     OpenFolder(PathBuf),
+    /// Ends a visit: back to the folder and files that were open before it.
+    ReopenSession,
     Save,
     SaveAs,
     SaveAsPath(PathBuf),
@@ -141,6 +145,13 @@ pub struct App {
     after_save: Vec<Action>,
     quitting: bool,
     was_focused: bool,
+    /// Started just to look at files from outside the last project. While
+    /// this lasts the saved session is left alone, so the project comes back
+    /// the next time PyForge is started on its own. Opening a folder ends it.
+    visiting: bool,
+    /// Whether the sidebar is showing during a visit. It starts hidden, and
+    /// showing it does not change the saved setting.
+    visit_sidebar: bool,
     title: String,
 }
 
@@ -193,20 +204,29 @@ fn shortcuts() -> Vec<(KeyboardShortcut, Action)> {
     ]
 }
 
-fn parse_trace(line: &str) -> Option<(PathBuf, usize)> {
-    let rest = line.trim_start().strip_prefix("File \"")?;
-    let end = rest.find('"')?;
-    let num: String = rest[end + 1..]
-        .strip_prefix(", line ")?
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    let path = PathBuf::from(&rest[..end]);
-    if path.is_file() {
-        Some((path, num.parse().ok()?))
+/// Whether PyForge was started just to look at files, as opposed to carrying
+/// on with a project. That is so when it is started with files to open, none
+/// of them a folder and none inside the folder that was open last time. A
+/// visit shows those files alone, and leaves the saved session as it was.
+fn starts_as_a_visit(wanted: &[PathBuf], last_folder: Option<&Path>) -> bool {
+    !wanted.is_empty()
+        && wanted.iter().all(|path| !path.is_dir())
+        && last_folder
+            .is_none_or(|folder| !wanted.iter().any(|path| explorer::contains(folder, path)))
+}
+
+/// The file and line that a line of a program's output points at, if there
+/// is such a file to jump to. `ran_in` is the folder the program ran in,
+/// which a path that is not absolute is relative to.
+fn jump_target(line: &str, ran_in: Option<&Path>) -> Option<(PathBuf, usize)> {
+    let at = tone::location(line)?;
+    let path = PathBuf::from(&at.path);
+    let path = if path.is_absolute() {
+        path
     } else {
-        None
-    }
+        ran_in?.join(path)
+    };
+    path.is_file().then_some((path, at.line))
 }
 
 impl App {
@@ -253,24 +273,31 @@ impl App {
             after_save: Vec::new(),
             quitting: false,
             was_focused: true,
+            visiting: false,
+            visit_sidebar: false,
             title: String::new(),
             settings,
         };
 
-        // Restore the last session, then apply anything given on the command line.
-        if let Some(p) = app.settings.project.clone().filter(|p| p.is_dir()) {
-            app.explorer.set_root(Some(p));
+        // What PyForge was started to open: a path on the command line, and
+        // files the system handed over at launch (a double-click in the
+        // Finder, a drop on the Dock icon).
+        let mut wanted: Vec<PathBuf> = open.into_iter().collect();
+        wanted.extend(crate::open_files::take());
+        let last_folder = app.settings.project.clone().filter(|p| p.is_dir());
+        app.visiting = starts_as_a_visit(&wanted, last_folder.as_deref());
+
+        // Restore the last session, unless this is a visit to other files.
+        if !app.visiting {
+            app.resume_session();
+            app.active = app.settings.active.min(app.tabs.len().saturating_sub(1));
         }
-        for f in app.settings.open_files.clone() {
-            if f.is_file() {
-                app.open_path(&f, false);
-            }
-        }
-        app.active = app.settings.active.min(app.tabs.len().saturating_sub(1));
-        match open {
-            Some(p) if p.is_dir() => app.queue.push(Action::OpenFolder(p)),
-            Some(p) if p.is_file() => app.queue.push(Action::OpenPath(p)),
-            Some(p) => {
+        for p in wanted {
+            if p.is_dir() {
+                app.queue.push(Action::OpenFolder(p));
+            } else if p.is_file() {
+                app.queue.push(Action::OpenPath(p));
+            } else {
                 // A path that does not exist yet: start a file with that name.
                 app.new_file();
                 if let Some(b) = app.tabs.last_mut() {
@@ -278,7 +305,6 @@ impl App {
                     b.dirty = true;
                 }
             }
-            None => {}
         }
         app.resolve_python();
         crate::open_files::set_context(&cc.egui_ctx);
@@ -471,10 +497,43 @@ impl App {
         }
     }
 
+    /// Opens the folder and the files that were open when PyForge was last
+    /// used on a project, beside whatever is open now.
+    fn resume_session(&mut self) {
+        if let Some(p) = self.settings.project.clone().filter(|p| p.is_dir()) {
+            self.explorer.set_root(Some(p));
+        }
+        for f in self.settings.open_files.clone() {
+            if f.is_file() {
+                self.open_path(&f, false);
+            }
+        }
+    }
+
+    /// Whether the sidebar is showing.
+    fn sidebar_shown(&self) -> bool {
+        if self.visiting {
+            self.visit_sidebar
+        } else {
+            self.settings.sidebar
+        }
+    }
+
+    fn show_sidebar(&mut self, shown: bool) {
+        if self.visiting {
+            self.visit_sidebar = shown;
+        } else {
+            self.settings.sidebar = shown;
+        }
+    }
+
     fn persist(&mut self) {
-        self.settings.project = self.explorer.root.clone();
-        self.settings.open_files = self.tabs.iter().filter_map(|b| b.path.clone()).collect();
-        self.settings.active = self.active;
+        // A visit leaves the saved folder and files as they were.
+        if !self.visiting {
+            self.settings.project = self.explorer.root.clone();
+            self.settings.open_files = self.tabs.iter().filter_map(|b| b.path.clone()).collect();
+            self.settings.active = self.active;
+        }
         self.settings.output_h = self.output_h;
         self.settings.save();
     }
@@ -593,8 +652,28 @@ impl App {
             }
             Action::OpenPath(p) => self.open_path(&p, true),
             Action::OpenFolder(p) => {
+                // Choosing a folder is starting on a project: from here on
+                // the session is saved as usual.
+                self.visiting = false;
                 self.explorer.set_root(Some(p.clone()));
                 self.settings.remember_project(&p);
+                self.settings.sidebar = true;
+                self.resolve_python();
+                self.persist();
+            }
+            Action::ReopenSession => {
+                // The file in front stays in front; the project's own files
+                // open behind it.
+                let front = self.tabs.get(self.active).and_then(|b| b.path.clone());
+                self.visiting = false;
+                self.resume_session();
+                if let Some(i) = front.and_then(|front| {
+                    self.tabs
+                        .iter()
+                        .position(|b| b.path.as_deref() == Some(front.as_path()))
+                }) {
+                    self.active = i;
+                }
                 self.settings.sidebar = true;
                 self.resolve_python();
                 self.persist();
@@ -750,19 +829,41 @@ impl App {
                         self.apply_found(search);
                     }
                 }
-                match self.python.clone() {
-                    Some(py) => {
-                        let args = self.run_args.clone();
-                        self.runner.start(&py, &script, &args);
-                    }
-                    None => {
+                let lang = self.tabs[i].lang;
+                let args: Vec<String> =
+                    self.run_args.split_whitespace().map(String::from).collect();
+                let first_line = self.tabs[i].text.lines().next().unwrap_or("");
+                let steps = crate::run::plan(
+                    &crate::run::Request {
+                        lang,
+                        script: &script,
+                        args: &args,
+                        python: self.python.as_deref(),
+                        first_line,
+                        scratch: &|| {
+                            crate::run::scratch_dir().map_err(|e| {
+                                format!(
+                                    "PyForge could not make its folder for built programs: {e}."
+                                )
+                            })
+                        },
+                    },
+                    &crate::run::find_tool,
+                );
+                match steps {
+                    Ok(steps) => self.runner.start(steps, &script),
+                    Err(why) => {
                         self.runner.clear();
-                        self.runner.lines.push(runner::OutLine {
-                            stream: Stream::Err,
-                            text: "No Python interpreter was found. Choose one from the menu (Python Interpreter…).".into(),
-                            done: true,
-                            echo: None,
-                        });
+                        // The first line says what is wrong. Any after it say
+                        // what to do about it, and are not themselves errors.
+                        for (i, text) in why.lines().enumerate() {
+                            self.runner.lines.push(runner::OutLine {
+                                stream: if i == 0 { Stream::Err } else { Stream::Out },
+                                text: text.to_string(),
+                                done: true,
+                                echo: None,
+                            });
+                        }
                     }
                 }
             }
@@ -789,7 +890,7 @@ impl App {
                 ctx.copy_text(all.join("\n"));
                 self.toast("Output copied", false);
             }
-            Action::ToggleSidebar => self.settings.sidebar = !self.settings.sidebar,
+            Action::ToggleSidebar => self.show_sidebar(!self.sidebar_shown()),
             Action::ToggleOutput => self.output_open = !self.output_open,
             Action::ToggleAppearance => {
                 self.settings.mode = self.settings.mode.flip();
@@ -1147,5 +1248,44 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_a_file_from_elsewhere_is_a_visit() {
+        let base = std::env::temp_dir().join(format!("pyforge-visit-{}", std::process::id()));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let inside = project.join("main.py");
+        let outside = base.join("notes.md");
+        std::fs::write(&inside, "").unwrap();
+        std::fs::write(&outside, "").unwrap();
+        let visit = |wanted: &[&Path], last: Option<&Path>| {
+            let wanted: Vec<PathBuf> = wanted.iter().map(|p| p.to_path_buf()).collect();
+            starts_as_a_visit(&wanted, last)
+        };
+
+        // Started with nothing to open: carry on where things were left.
+        assert!(!visit(&[], Some(&project)));
+        assert!(!visit(&[], None));
+        // A file that belongs to the last folder is part of that work.
+        assert!(!visit(&[&inside], Some(&project)));
+        // A file from somewhere else is shown on its own...
+        assert!(visit(&[&outside], Some(&project)));
+        assert!(visit(
+            &[&outside, &base.join("new-file.txt")],
+            Some(&project)
+        ));
+        // ...as is any file when no folder was open before.
+        assert!(visit(&[&inside], None));
+        // Opening a folder is starting on a project, not a visit.
+        assert!(!visit(&[&base], Some(&project)));
+        assert!(!visit(&[&outside, &base], Some(&project)));
+        // One file from the project among others keeps the project.
+        assert!(!visit(&[&outside, &inside], Some(&project)));
     }
 }

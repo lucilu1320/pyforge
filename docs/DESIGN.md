@@ -135,6 +135,37 @@ per edit, keyed on a hash of the text. Neighbouring spans of the same colour are
 merged, and whitespace is folded into the span before it, which roughly halves
 the job.
 
+Every other language is coloured by `src/grammar.rs`, from the grammars
+Sublime Text uses, through the `syntect` crate. A grammar names each token with
+a dotted scope such as `string.quoted.double.java`, and the scopes follow a
+shared convention, so one table maps them all onto the token kinds the Python
+tokenizer produces. Every language is therefore drawn in the same colours.
+
+A grammar is hundreds of times slower than the tokenizer, so a file is never
+coloured whole on a keystroke. For each line the module keeps what it produced
+and the state the grammar was left in. After an edit it keeps the unchanged
+lines at the start, recolours from the first changed line, and stops as soon as
+the state at the end of a line matches what it was before, since nothing below
+can then differ. On a 6,000-line file a keystroke recolours one line in under a
+millisecond; the first colouring takes 0.1 to 0.8 seconds in all. Measure with:
+
+```sh
+cargo test --release grammar::perf -- --ignored --nocapture
+```
+
+Colouring runs on the thread that draws the window, and a file can be written
+to make a grammar crawl: on some input its cost grows with the square of the
+line's length. So no call colours for longer than 12 ms (`BUDGET`). The lines
+it did not reach are drawn plain, and the next frame carries on from there, so
+a long file's colours fill in from the top while the window stays usable. A
+line over 1,000 characters is not parsed at all. A 4 MB file made to be as
+slow as possible is coloured in about 50 seconds, and no call along the way
+took more than 60 ms; before the limit, opening it froze the window for
+minutes. Code blocks in the reading view share 24 ms a frame in the same way.
+
+`src/lang.rs` decides which language a file is in, from its name or its `#!`
+line, and with that how typing behaves and how it is run.
+
 The laid-out text itself is cached by egui, one paragraph at a time, so a
 keystroke re-shapes only the line that changed.
 
@@ -169,18 +200,75 @@ delegate is replaced, and the delegate has no method for opening files. So
 delegate class. The paths wait in a queue until the app takes them, and are
 then opened like files dropped on the window.
 
+A launch to open files is a *visit* when none of them is a folder and none
+belongs to the folder that was open last time (`starts_as_a_visit` in
+`src/app.rs`). Someone who double-clicks a note in the Finder wants that note,
+not last week's project around it. So a visit shows those files alone, with the
+sidebar hidden, and neither restores the saved folder and tabs nor saves over
+them: starting PyForge by itself afterwards brings the project back as it was.
+Opening a folder ends a visit. So does **Reopen** in the sidebar, which brings
+back the saved folder and its tabs behind the file in front. A file from inside
+the last folder is not a visit: the project is restored and the file opens in
+it. A file opened while PyForge is already running becomes one more tab.
+
+The sidebar never shows a file under a folder it is not in. Open files from
+outside the folder, and every open file when there is no folder, are listed
+above the tree with the name of their own folder beside them.
+
 `scripts/bundle-macos.sh` declares Python scripts in `Info.plist`, with the
 rank "Alternate": PyForge is offered for them without becoming their default.
 
 ## Running programs
 
-`src/runner.rs` starts `python -u <file>` in the file's folder, with pipes for
-standard input, output and error. One thread per pipe reads raw chunks, not
+`src/run.rs` works out how a file is run, as a list of steps: one for a
+script handed to its interpreter, two for a language that is compiled first.
+`src/runner.rs` starts them one after another, each only if the one before it
+succeeded, with pipes for standard input, output and error. Only the last
+step, the user's own program, is given what they type.
+
+Tools are looked for by name on `PATH` and then in `~/.cargo/bin` and, on
+Unix, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`, because an
+app started from the Finder gets a `PATH` with none of those on it. Only a
+full path is searched. A relative one would mean the folder PyForge happens
+to be in, and on Windows `/usr/bin` would mean a folder at the root of the
+current drive, which any user of the machine may create.
+
+A C or C++ file is compiled with `-x c` or `-x c++`, so the language does not
+hang on how the file's ending is spelt. A header is not run at all.
+
+A compiled program is written to PyForge's cache folder in the user's home and
+deleted when the run ends, also when the run is stopped while still compiling.
+The folder is made only when something is compiled, so a Python run does not
+depend on it. It is not written to the shared temporary folder,
+where another user of the machine could swap the file between the build and the
+run.
+
+PyForge runs a file with the tools already installed and installs none
+itself. When one is missing, `src/install.rs` supplies two lines for the
+output pane: what is missing, and the usual way to get it on that system. The
+second line ends with the command or address itself, so that it can be
+selected and copied.
+
+macOS keeps a stand-in at `/usr/bin` for Java and for the compilers when they
+are not installed: running one only prints an offer to install the real thing.
+For those paths the search asks `/usr/libexec/java_home` or `xcode-select -p`
+whether the real tool is there, and counts a stand-in as missing.
+
+`src/tone.rs` finds the file and line a line of output points at, in the forms
+Python, clang, gcc, javac, rustc, Ruby and bash use, so that clicking a
+compiler's error jumps to it. A path that is not absolute is taken relative to
+the folder the step ran in. A path on another machine (`\\server\share`) is
+never taken for a place to jump to, because looking it up would make the
+system contact that machine on the say-so of a line of output. One thread per pipe reads raw chunks, not
 lines, so a prompt printed without a newline appears at once. The UI drains at
 most 512 chunks a frame, so a program that prints in a tight loop cannot stall
 it. The output pane keeps the most recent 8,000 lines.
 
-Stop kills the process. Closing the window does the same.
+Stop ends the program and everything it started: the command a shell script
+is in the middle of, a compiler's linker, a server a script left running. On
+Unix every step runs in a process group of its own and the whole group is
+killed. On Windows `taskkill /T` is asked to do the same, which has not been
+tried on a real machine. Closing the window does what Stop does.
 
 ## Reading view
 
@@ -240,9 +328,14 @@ that prints the word "error" is left alone.
 
 On macOS the system's title bar is made see-through and its text is hidden.
 PyForge draws the icon and the window title in a strip of its own in the same
-place, beside the window buttons, which stay the system's. The system's bar
-still lies over the strip and moves the window. Everything else is laid out
-below it.
+place. The window buttons stay the system's. The system's bar still lies over
+the strip and moves the window. Everything else is laid out below it.
+
+The icon and the title sit together in the middle of the strip, where the
+system centres a window's title. They are not set beside the window buttons,
+because in full screen the buttons are hidden, and a title parked beside them
+is left beside nothing. A long title is shortened so that it stays clear of
+the buttons, and of as much room on the right.
 
 The strip is as tall as the system's bar, so the icon and title sit level with
 the buttons. egui does not report that height, so it is a fixed 32 pt
@@ -262,6 +355,10 @@ the strip has no height there.
 | `src/editor.rs` | Editor widget and code-aware key handling |
 | `src/text_ops.rs` | Pure editing operations, with tests |
 | `src/lexer.rs` | Python tokenizer, with tests |
+| `src/grammar.rs` | Colours for every other language |
+| `src/lang.rs` | Which language a file is in |
+| `src/run.rs` | How each language is run |
+| `src/install.rs` | What to say when a language's tools are missing |
 | `src/highlight.rs` | Tokens to laid-out text, and search |
 | `src/reader.rs` | The reading view for Markdown and text |
 | `src/pictures.rs` | Loads a document's pictures, from its folder only |
