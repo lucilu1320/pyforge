@@ -313,7 +313,9 @@ mod tests {
     use super::*;
 
     fn found(names: &[&str]) -> Option<PathBuf> {
-        Some(PathBuf::from("/tools").join(names[0]))
+        // Written out whole, not joined: joining would put a backslash in
+        // it on Windows, and the tests below spell the path one way.
+        Some(PathBuf::from(format!("/tools/{}", names[0])))
     }
     fn nothing(_: &[&str]) -> Option<PathBuf> {
         None
