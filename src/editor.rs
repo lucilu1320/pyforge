@@ -56,6 +56,10 @@ pub struct Buffer {
     /// What kind of document this is, if it is one Stoke does not show
     /// itself and hands to another app. Such a tab has no text either.
     pub outside: Option<crate::outside::Kind>,
+    /// The Word document this tab shows, if it shows one. The tab's text is
+    /// then what Stoke made of the document to show it, and must never be
+    /// written back over the document.
+    pub doc: Option<crate::book::Doc>,
     pub hl: Highlighter,
     saved_hash: u64,
     /// Selection as (anchor, head) char offsets, refreshed every frame.
@@ -97,6 +101,7 @@ impl Buffer {
             sheet: None,
             book: None,
             outside: None,
+            doc: None,
             hl: Highlighter::default(),
             saved_hash: 0,
             sel: (0, 0),
@@ -177,9 +182,34 @@ impl Buffer {
         b
     }
 
+    /// A tab for a Word document, which `doc` is reading or has read.
+    pub fn open_doc(serial: u64, path: &Path, doc: crate::book::Doc) -> Self {
+        let mut b = Self::untitled(serial, 1);
+        b.title = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "document".into());
+        b.path = Some(path.to_path_buf());
+        b.classify();
+        b.prose = false;
+        b.table = false;
+        b.reading = false;
+        b.doc = Some(doc);
+        b
+    }
+
+    /// Puts a Word document's text, as read, into its tab to be shown.
+    pub fn show_document(&mut self, markdown: String) {
+        self.text = markdown;
+        // The text is as it came, so there is nothing unsaved about it.
+        self.hl.sync(&self.text, self.colouring);
+        self.saved_hash = self.hl.hash();
+        self.dirty = false;
+    }
+
     /// Whether the tab only shows a file, and holds none of it as text.
     pub fn view_only(&self) -> bool {
-        self.book.is_some() || self.outside.is_some()
+        self.book.is_some() || self.outside.is_some() || self.doc.is_some()
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -906,6 +936,32 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_documents_tab_is_never_written_over_the_document() {
+        // Work on a copy: this test is about not destroying the file.
+        let dir = std::env::temp_dir().join(format!("stoke-doc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sample.docx");
+        let original = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("sample.docx");
+        std::fs::copy(&original, &path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+
+        let doc = crate::book::Doc::failed("not read by the helper in this test");
+        let mut b = Buffer::open_doc(1, &path, doc);
+        b.show_document("# Hiring report\n".to_string());
+        assert_eq!(b.title, "sample.docx");
+        assert!(b.view_only());
+        // The tab now holds text, but it is Stoke's rendering of the
+        // document, not the document. It is not something to save.
+        assert!(!b.text.is_empty() && !b.dirty);
+        assert!(b.save().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_document_handed_to_another_app_is_never_written() {

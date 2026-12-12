@@ -390,6 +390,37 @@ characters on one line, by the helper and again by the window: a name is
 drawn on a tab every frame, and one a megabyte long would cost the window
 hundreds of megabytes to lay out.
 
+## Word documents
+
+A `.docx` file is read by the same helper, started with `--read-document`,
+under the same limits. `src/word.rs` reads the one part of the zip that holds
+the text, a piece at a time as it is unpacked, and writes Markdown: a heading
+for a paragraph in a heading style, marks for bold and italic runs, a list
+item for a numbered or bulleted paragraph, a table. The window shows that in
+the reading view it has for Markdown files.
+
+A document must not be able to write Markdown of its own. Every character of
+its text that Markdown could read something into is escaped with a backslash,
+and anything that would end a line becomes a space. The comma, the full stop
+and the quote marks are left alone: Markdown reads nothing into them, except
+a full stop after a number at the start of a line, which is escaped there,
+and escaping them would break every sentence into pieces for the window to
+draw one by one. So the only links,
+pictures and structure in what the window draws are the ones `src/word.rs`
+put there, and it puts in no links and no pictures. A field's instruction and
+deleted text are not part of what a document says, and are left out.
+
+Bold and italic marks are written only where Markdown will take them for
+marks, and a list item is set in one step further than the item before it at
+most, since Markdown would take a larger step for code. Formatting a
+paragraph had before a tracked change, and text that was moved away, are
+left out. A document is cut at a megabyte of text, because the reading view
+draws the whole document every frame.
+
+The tab's text is then Stoke's rendering of the document, not the document.
+Like a workbook's tab it refuses to be saved, since saving it would put
+Markdown where the document was.
+
 ## Files handed to other apps
 
 A presentation, a PDF, a Word document or an older spreadsheet is not shown.
@@ -462,6 +493,7 @@ the strip has no height there.
 | `src/grid.rs` | The table view, for CSV files and for workbooks |
 | `src/office.rs` | Reads a workbook's sheets, in the helper process |
 | `src/book.rs` | Runs the helper within limits; a workbook open in a tab |
+| `src/word.rs` | Reads a Word document as Markdown, in the helper process |
 | `src/outside.rs` | Documents handed to the system's own app, and the checks before that |
 | `src/files.rs` | Opens a file only if it is a regular file |
 | `src/reader.rs` | The reading view for Markdown and text |

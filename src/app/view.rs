@@ -281,7 +281,51 @@ impl App {
             if covered {
                 self.tabs[i].want_focus = false;
             }
-            if let Some(kind) = self.tabs[i].outside {
+            if self.tabs[i].doc.is_some() {
+                let b = &mut self.tabs[i];
+                if let Some(markdown) = b.doc.as_mut().and_then(|doc| doc.arrived()) {
+                    b.show_document(markdown);
+                }
+                let reading = b.doc.as_ref().is_some_and(|doc| doc.reading());
+                let failure = b
+                    .doc
+                    .as_ref()
+                    .and_then(|doc| doc.failure())
+                    .map(str::to_string);
+                if reading || failure.is_some() {
+                    // The text comes from a helper process. Until it does,
+                    // look again shortly: nothing else would wake the window.
+                    if reading {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(60));
+                    }
+                    let words = failure.unwrap_or_else(|| "Reading the document…".to_string());
+                    let title = self.tabs[i].title.clone();
+                    crate::grid::show_notice(
+                        ui,
+                        &self.env,
+                        (&title, "Word document", &words),
+                        editor_rect,
+                        TOP_INSET,
+                    );
+                } else {
+                    let opened = crate::reader::show(
+                        ui,
+                        &self.env,
+                        &self.tabs[i],
+                        editor_rect,
+                        TOP_INSET,
+                        self.settings.font_size,
+                        crate::reader::Page {
+                            cache: &mut self.reading_cache,
+                            pictures: &self.pictures,
+                        },
+                    );
+                    if let Some(path) = opened {
+                        self.queue.push(Action::OpenPath(path));
+                    }
+                }
+            } else if let Some(kind) = self.tabs[i].outside {
                 let title = self.tabs[i].title.clone();
                 let ask =
                     crate::outside::show(ui, &self.env, (&title, kind), editor_rect, TOP_INSET);
@@ -371,7 +415,10 @@ impl App {
 
         // 3. control layer
         self.toolbar(ui, bar);
-        if self.find.open && !self.tabs.is_empty() {
+        // Find and replace work on a tab's text in the editor. A tab that
+        // only shows a file has no editor, and its text is not to be changed.
+        let shows_only = self.tabs.get(self.active).is_some_and(|b| b.view_only());
+        if self.find.open && !self.tabs.is_empty() && !shows_only {
             self.find_bar(ui, editor_rect);
         }
         // The pill reports the caret and the interpreter; neither means

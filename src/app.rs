@@ -467,6 +467,10 @@ impl App {
                 path,
                 crate::book::Book::open(path),
             ))
+        } else if crate::word::is_document(&name) {
+            // A Word document is read by the helper too, and shown in the
+            // reading view when its text arrives.
+            Ok(Buffer::open_doc(serial, path, crate::book::Doc::open(path)))
         } else if let Some(kind) = crate::outside::Kind::at(path) {
             // A document Stoke does not show: its tab offers to open it in
             // the app that does.

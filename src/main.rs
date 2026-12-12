@@ -32,15 +32,13 @@ mod text_ops;
 mod theme;
 mod tone;
 mod widgets;
+mod word;
 
 fn main() -> eframe::Result<()> {
-    // Started by a Stoke window to read a workbook for it: do that, write the
-    // answer and end. No window is made. See `src/book.rs`.
-    let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|flag| flag == book::HELPER_FLAG) {
+    // Started by a Stoke window to read a workbook or a Word document for it:
+    // do that, write the answer and end. No window is made. See `src/book.rs`.
+    if let Some((code, out, why)) = book::helper(std::env::args_os().skip(1)) {
         use std::io::Write;
-        let file = args.next().map(std::path::PathBuf::from);
-        let (code, out, why) = book::answer(file.as_deref());
         let _ = std::io::stdout().write_all(&out);
         if !why.is_empty() {
             eprintln!("{why}");

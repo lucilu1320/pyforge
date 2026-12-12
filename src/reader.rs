@@ -271,7 +271,9 @@ pub fn show(
     let Page { cache, pictures } = page;
     let t = env.theme;
     let folder = buf.path.as_deref().and_then(Path::parent);
-    let markdown = is_markdown(&buf.title);
+    // A Word document is shown as the Markdown that Stoke made of it.
+    let word = buf.doc.is_some();
+    let markdown = is_markdown(&buf.title) || word;
     let column = (rect.width() - MARGIN * 2.0).clamp(120.0, COLUMN);
     let side = ((rect.width() - column) * 0.5).max(MARGIN);
 
@@ -310,7 +312,15 @@ pub fn show(
                         p,
                         pos2(head.left() + 19.0, head.top() + 33.0),
                         Align2::LEFT_CENTER,
-                        &summary(&buf.text, markdown),
+                        &if word {
+                            summary(&buf.text, true).replacen(
+                                "Markdown",
+                                "Word document  ·  View only",
+                                1,
+                            )
+                        } else {
+                            summary(&buf.text, markdown)
+                        },
                         fonts::ui(12.0),
                         t.label3,
                     );

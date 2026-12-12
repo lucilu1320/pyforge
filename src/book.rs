@@ -19,10 +19,13 @@ use std::time::{Duration, Instant};
 use crate::office::{self, Sheet};
 use crate::runner;
 use crate::table::Table;
+use crate::word;
 
 /// The argument that makes Stoke start as the helper instead of opening a
 /// window.
 pub const HELPER_FLAG: &str = "--read-workbook";
+/// The same, to read a Word document.
+pub const DOC_FLAG: &str = "--read-document";
 /// What the helper exits with when it has a reason to give, on its error
 /// output, for not reading the file.
 const REFUSED: i32 = 2;
@@ -50,7 +53,7 @@ pub const LIMITS: Limits = Limits {
 /// it fails or goes beyond a limit, in which case it is stopped and the
 /// reason comes back in words for the user.
 pub fn run_helper(program: &Path, args: &[OsString], limits: &Limits) -> Result<Vec<u8>, String> {
-    let failed = || "The workbook could not be read.".to_string();
+    let failed = || "The file could not be read.".to_string();
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -101,14 +104,13 @@ pub fn run_helper(program: &Path, args: &[OsString], limits: &Limits) -> Result<
             }
         }
         let why = if started.elapsed() > limits.time {
-            Some("This workbook took too long to read, so Stoke stopped reading it.")
+            Some("This file took too long to read, so Stoke stopped reading it.")
         } else if too_much.load(Ordering::Relaxed) {
-            Some("This workbook is too large for Stoke to show.")
+            Some("This file is too large for Stoke to show.")
         } else if weighed.elapsed() > Duration::from_millis(150) {
             weighed = Instant::now();
-            (memory_kb(child.id()) > limits.memory_kb).then_some(
-                "Reading this workbook took too much memory, so Stoke stopped reading it.",
-            )
+            (memory_kb(child.id()) > limits.memory_kb)
+                .then_some("Reading this file took too much memory, so Stoke stopped reading it.")
         } else {
             None
         };
@@ -125,7 +127,7 @@ pub fn run_helper(program: &Path, args: &[OsString], limits: &Limits) -> Result<
     let said = said.join().unwrap_or_default();
     // The limit can be passed in the moment before the helper ends.
     if too_much.load(Ordering::Relaxed) {
-        return Err("This workbook is too large for Stoke to show.".to_string());
+        return Err("This file is too large for Stoke to show.".to_string());
     }
     match status.code() {
         Some(0) => Ok(bytes),
@@ -173,6 +175,134 @@ pub fn answer(path: Option<&Path>) -> (i32, Vec<u8>, String) {
     }
 }
 
+/// The helper's answer for a Word document, as `answer` is for a workbook.
+pub fn answer_document(path: Option<&Path>) -> (i32, Vec<u8>, String) {
+    let read = path
+        .ok_or_else(|| "No document was named.".to_string())
+        .and_then(word::read_document);
+    match read {
+        Ok(markdown) => (0, word::encode(&markdown), String::new()),
+        Err(why) => (REFUSED, Vec::new(), why),
+    }
+}
+
+/// What Stoke does when it is started as the helper: `args` are what it was
+/// started with, after its own name. Nothing, if it was not started as one.
+pub fn helper(mut args: impl Iterator<Item = OsString>) -> Option<(i32, Vec<u8>, String)> {
+    let flag = args.next()?;
+    let file = args.next().map(std::path::PathBuf::from);
+    if flag == HELPER_FLAG {
+        Some(answer(file.as_deref()))
+    } else if flag == DOC_FLAG {
+        Some(answer_document(file.as_deref()))
+    } else {
+        None
+    }
+}
+
+/// Why a file is not worth starting the helper for, if it is not: something
+/// that is not a file, or one far larger than anything that could be shown.
+fn not_worth_reading(path: &Path) -> Option<&'static str> {
+    match std::fs::metadata(path) {
+        Ok(file) if !file.is_file() => Some("This is not a file."),
+        Ok(file) if file.len() > MAX_FILE => Some("This file is too large for Stoke to show."),
+        _ => None,
+    }
+}
+
+/// Has the helper read `path`, on a thread of its own, and sends back what
+/// `finish` makes of the helper's answer.
+fn read_in_helper<T: Send + 'static>(
+    path: &Path,
+    flag: &'static str,
+    finish: fn(&[u8]) -> Result<T, String>,
+) -> Receiver<Result<T, String>> {
+    let (tx, rx) = channel();
+    let file = path.to_path_buf();
+    std::thread::spawn(move || {
+        let read = std::env::current_exe()
+            .map_err(|_| "Stoke could not start its reader.".to_string())
+            .and_then(|stoke| {
+                let args = [OsString::from(flag), file.into_os_string()];
+                run_helper(&stoke, &args, &LIMITS)
+            })
+            .and_then(|bytes| finish(&bytes));
+        let _ = tx.send(read);
+    });
+    rx
+}
+
+/// A Word document that is being read, has been read, or could not be.
+pub struct Doc {
+    state: DocState,
+}
+
+enum DocState {
+    Reading(Receiver<Result<String, String>>),
+    /// Its text has arrived and been handed to the tab.
+    Shown,
+    Failed(String),
+}
+
+impl Doc {
+    /// A document that could not be read, and why.
+    pub fn failed(why: &str) -> Doc {
+        Doc {
+            state: DocState::Failed(why.to_string()),
+        }
+    }
+
+    /// Starts reading a document. Its text arrives later: see `arrived`.
+    pub fn open(path: &Path) -> Doc {
+        match not_worth_reading(path) {
+            Some(why) => Doc::failed(why),
+            None => Doc::waiting(read_in_helper(path, DOC_FLAG, word::decode)),
+        }
+    }
+
+    /// A document whose text will come through `rx`.
+    fn waiting(rx: Receiver<Result<String, String>>) -> Doc {
+        Doc {
+            state: DocState::Reading(rx),
+        }
+    }
+
+    /// The document's text, the one time it arrives.
+    pub fn arrived(&mut self) -> Option<String> {
+        let DocState::Reading(rx) = &self.state else {
+            return None;
+        };
+        match rx.try_recv() {
+            Ok(Ok(markdown)) => {
+                self.state = DocState::Shown;
+                Some(markdown)
+            }
+            Ok(Err(why)) => {
+                self.state = DocState::Failed(why);
+                None
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.state = DocState::Failed("The document could not be read.".to_string());
+                None
+            }
+        }
+    }
+
+    /// Whether the document is still being read.
+    pub fn reading(&self) -> bool {
+        matches!(self.state, DocState::Reading(_))
+    }
+
+    /// Why the document could not be read, if it could not.
+    pub fn failure(&self) -> Option<&str> {
+        match &self.state {
+            DocState::Failed(why) => Some(why),
+            _ => None,
+        }
+    }
+}
+
 /// One sheet, ready to be drawn.
 pub struct Page {
     pub name: String,
@@ -197,31 +327,14 @@ pub struct Book {
 impl Book {
     /// Starts reading a workbook. The sheets arrive later: see `pages`.
     pub fn open(path: &Path) -> Book {
-        // Not worth starting the helper for: something that is not a file,
-        // or one far larger than any workbook that could be shown.
-        match std::fs::metadata(path) {
-            Ok(file) if !file.is_file() => return Book::failed("This is not a file."),
-            Ok(file) if file.len() > MAX_FILE => {
-                return Book::failed("This workbook is too large for Stoke to show.");
-            }
-            _ => {}
+        match not_worth_reading(path) {
+            Some(why) => Book::failed(why),
+            // Each sheet's rows are found on that thread too, and not on
+            // the one that draws the window: a large sheet takes a moment.
+            None => Book::waiting(read_in_helper(path, HELPER_FLAG, |bytes| {
+                office::decode(bytes).map(pages)
+            })),
         }
-        let (tx, rx) = channel();
-        let file = path.to_path_buf();
-        std::thread::spawn(move || {
-            let read = std::env::current_exe()
-                .map_err(|_| "Stoke could not start its reader.".to_string())
-                .and_then(|stoke| {
-                    let args = [OsString::from(HELPER_FLAG), file.into_os_string()];
-                    run_helper(&stoke, &args, &LIMITS)
-                })
-                .and_then(|bytes| office::decode(&bytes))
-                // Each sheet's rows are found here too, off the thread that
-                // draws the window: a large sheet takes a moment.
-                .map(pages);
-            let _ = tx.send(read);
-        });
-        Book::waiting(rx)
     }
 
     /// A workbook whose sheets will come through `rx`.
@@ -336,6 +449,55 @@ mod tests {
         drop(tx);
         assert!(!book.reading());
         assert!(book.failure().is_some());
+    }
+
+    #[test]
+    fn the_helper_reads_what_it_is_asked_to_and_is_otherwise_not_a_helper() {
+        let args =
+            |list: &[&std::ffi::OsStr]| list.iter().map(|a| OsString::from(*a)).collect::<Vec<_>>();
+        let book = fixture("sample.xlsx");
+        let doc = fixture("sample.docx");
+
+        let (code, out, _) =
+            helper(args(&[HELPER_FLAG.as_ref(), book.as_os_str()]).into_iter()).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(office::decode(&out).unwrap().len(), 3);
+
+        let (code, out, _) =
+            helper(args(&[DOC_FLAG.as_ref(), doc.as_os_str()]).into_iter()).unwrap();
+        assert_eq!(code, 0);
+        assert!(word::decode(&out).unwrap().starts_with("# Hiring report\n"));
+
+        // A document given to the workbook reader is refused, not guessed at.
+        let (code, out, why) =
+            helper(args(&[HELPER_FLAG.as_ref(), doc.as_os_str()]).into_iter()).unwrap();
+        assert_eq!((code, out.len()), (REFUSED, 0));
+        assert!(!why.is_empty());
+
+        // Started any other way, Stoke is the app and opens a window.
+        assert!(helper(args(&[doc.as_os_str()]).into_iter()).is_none());
+        assert!(helper(args(&[]).into_iter()).is_none());
+    }
+
+    #[test]
+    fn a_documents_text_arrives_once_some_time_after_the_tab_opens() {
+        let (tx, rx) = channel();
+        let mut doc = Doc::waiting(rx);
+        assert!(doc.reading());
+        assert_eq!(doc.arrived(), None);
+
+        tx.send(Ok("# Title\n".to_string())).unwrap();
+        assert_eq!(doc.arrived().as_deref(), Some("# Title\n"));
+        // It is handed over once. After that the tab has it.
+        assert_eq!(doc.arrived(), None);
+        assert!(!doc.reading() && doc.failure().is_none());
+
+        // A reader that ends without an answer leaves a reason.
+        let (tx, rx) = channel::<Result<String, String>>();
+        let mut doc = Doc::waiting(rx);
+        drop(tx);
+        assert_eq!(doc.arrived(), None);
+        assert!(!doc.reading() && doc.failure().is_some());
     }
 
     #[cfg(unix)]

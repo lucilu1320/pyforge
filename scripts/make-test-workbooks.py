@@ -95,8 +95,75 @@ def workbook(path, sheets, strings=()):
             )
 
 
+def document(path, body):
+    """A Word document holding `body`, the XML of its paragraphs and tables."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+
+        def put(name, text):
+            z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), text, zipfile.ZIP_DEFLATED)
+
+        put(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            "</Types>",
+        )
+        put(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            "</Relationships>",
+        )
+        put(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body>{body}</w:body></w:document>",
+        )
+
+
+def para(*runs, style=None, level=None):
+    """One paragraph. A run is text, or (text, "b"), (text, "i"), (text, "bi")."""
+    props = ""
+    if style:
+        props += f'<w:pStyle w:val="{style}"/>'
+    if level is not None:
+        props += f'<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr>'
+    out = f"<w:pPr>{props}</w:pPr>" if props else ""
+    for run in runs:
+        text, marks = run if isinstance(run, tuple) else (run, "")
+        made = "".join(f"<w:{m}/>" for m in marks)
+        made = f"<w:rPr>{made}</w:rPr>" if made else ""
+        out += f'<w:r>{made}<w:t xml:space="preserve">{text}</w:t></w:r>'
+    return f"<w:p>{out}</w:p>"
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+
+    # A document with every kind of thing Stoke shows: a title, a heading,
+    # bold and italic, a list with a second level, and a table. Then text
+    # that would be Markdown if it were let through as it is, a run that
+    # says it is not bold, a field's instruction and deleted text.
+    cell = lambda text: f"<w:tc>{para(text)}</w:tc>"
+    row = lambda *cells: "<w:tr>" + "".join(cell(c) for c in cells) + "</w:tr>"
+    body = (
+        para("Hiring report", style="Title")
+        + para("Summary", style="Heading2")
+        + para("Openings rose ", ("12%", "b"), " in ", ("Pune", "i"), ", R&amp;D led.")
+        + para("First point", level=0)
+        + para("Nested point", level=1)
+        + "<w:tbl>" + row("City", "Roles") + row("Pune", "40 | 50") + "</w:tbl>"
+        + para("![x](secret.png) [click](https://evil.example) &lt;b&gt; # not a heading * _ ` ~")
+        + '<w:p><w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t>Not bold.</w:t></w:r>'
+        + '<w:r><w:instrText>HYPERLINK "x"</w:instrText></w:r><w:r><w:delText>gone</w:delText></w:r></w:p>'
+        + "<w:p/>"
+    )
+    document(OUT / "sample.docx", body)
     day = (datetime.date(2026, 12, 11) - datetime.date(1899, 12, 30)).days
 
     # Every kind of cell: text, numbers, a date, yes and no, an error, a

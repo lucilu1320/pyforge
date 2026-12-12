@@ -19,6 +19,10 @@ egui_commonmark = { version = "0.27", default-features = false, features = ["pul
 egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 # Reads Excel workbooks. Only ever run in the helper process (src/office.rs).
 calamine = "0.40"
+# For reading a Word document, which is a zip of XML. Both are already built
+# for calamine, in these versions.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
 # Reads CSV as spreadsheets write it: quoted cells, line breaks inside them.
 csv = "1.4"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }

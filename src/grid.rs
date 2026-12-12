@@ -239,6 +239,22 @@ pub fn heading(ui: &mut Ui, t: Theme, width: f32, title: &str, summary: &str) ->
     head
 }
 
+/// Draws a tab that has only its name and a line of words to show: a file
+/// that is still being read, or that could not be.
+pub fn show_notice(
+    ui: &mut Ui,
+    env: &Env,
+    (title, summary, words): (&str, &str, &str),
+    rect: Rect,
+    top_inset: f32,
+) {
+    let mut child = widgets::child(ui, rect, Layout::top_down(Align::Min), ("notice", title));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    child.add_space(top_inset + 14.0);
+    let head = heading(&mut child, env.theme, rect.width(), title, summary);
+    note(&child, env.theme, head, words);
+}
+
 /// A line of words where the table would be, below `above`.
 fn note(ui: &Ui, t: Theme, above: Rect, words: &str) {
     widgets::text(

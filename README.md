@@ -194,8 +194,15 @@ them. Hidden sheets are shown and marked. Stoke does not change workbooks:
 to 200,000 rows and 200 columns of a sheet are shown, and the sheet says so
 when part of it is left out.
 
-Presentations, PDFs, Word documents and the older kinds of spreadsheet are
-not shown in Stoke. Opening one gives a tab that says so, with **Open in
+A Word document (`.docx`) opens in the reading view, with its headings, bold
+and italic, lists and tables. Stoke shows it and does not change it: **Open in
+App** hands it to your word processor. Pictures, footnotes, headers and
+footers are not shown, and a numbered list is shown with bullets. About the
+first million characters of a document are shown, which is several hundred
+pages, and the document says so when it is cut short.
+
+Presentations, PDFs, and the older kinds of Word document and spreadsheet
+(`.doc`, `.xls`) are not shown in Stoke. Opening one gives a tab that says so, with **Open in
 App**, which hands the file to the program your system uses for it, and on
 macOS **Quick Look**, which previews it without opening that program.
 
