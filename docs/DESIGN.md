@@ -392,8 +392,12 @@ hundreds of megabytes to lay out.
 
 **Open in App** hands the workbook to the system's own program for it. First
 it finds where the file really is and checks that this is a regular file with
-a workbook's name: a name in a cloned folder can be a link to a program, and
-the system runs what a link points at.
+a workbook's name that starts as a zip file does: a name in a cloned folder
+can be a link to a program, and the system runs what a link points at, and
+some systems choose the program by what is in a file. The path that was
+checked is the one handed over. A workbook with macros is handed over like
+any other, as a double-click in the file manager would: the spreadsheet
+program's own guard against macros is what applies.
 
 ## Title bar
 

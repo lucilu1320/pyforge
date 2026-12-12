@@ -247,16 +247,46 @@ fn outside_target(path: &Path) -> Result<PathBuf, String> {
     if !real.is_file() || !crate::office::is_workbook(&name) {
         return Err("it is not a workbook".to_string());
     }
+    // And what it is, not only what it is called. Every workbook is a zip
+    // file. Some systems choose the program by what is in a file, and would
+    // take a script with a workbook's name for a script.
+    let mut start = [0_u8; 4];
+    let read = std::fs::File::open(&real).and_then(|mut file| {
+        use std::io::Read;
+        file.read_exact(&mut start)
+    });
+    if read.is_err() || start != *b"PK\x03\x04" {
+        return Err("it is not a workbook".to_string());
+    }
     Ok(real)
+}
+
+/// A file's real place in the form Windows' file manager takes, or nothing
+/// if it should not be handed over.
+fn plain_windows_path(real: &Path) -> Option<PathBuf> {
+    let text = real.to_str()?;
+    // Windows writes a real path as `\\?\C:\...`. Without those first four
+    // characters it is the path as everyone else writes it.
+    let plain = text.strip_prefix(r"\\?\").unwrap_or(text);
+    // It has to start with a drive. Anything else is on another machine.
+    let mut start = plain.chars();
+    let on_a_drive =
+        start.next().is_some_and(|c| c.is_ascii_alphabetic()) && start.next() == Some(':');
+    // The file manager reads a comma as the end of the path.
+    (on_a_drive && !plain.contains(',')).then(|| PathBuf::from(plain))
 }
 
 /// Hands a file to the app the system opens its kind with: a workbook to
 /// the spreadsheet program, say, where it can be changed.
 fn open_outside(path: &Path) -> Result<(), String> {
+    // The path that was checked is the very one handed over.
     let real = outside_target(path)?;
-    // Windows writes a file's real place in a form its own file manager
-    // does not take, and links are rare there: it is given the path as is.
-    let target = if cfg!(windows) { path } else { real.as_path() };
+    let target = if cfg!(windows) {
+        plain_windows_path(&real)
+            .ok_or_else(|| "its path cannot be given to another app".to_string())?
+    } else {
+        real
+    };
     let opener = if cfg!(target_os = "macos") {
         "/usr/bin/open"
     } else if cfg!(windows) {
@@ -265,7 +295,7 @@ fn open_outside(path: &Path) -> Result<(), String> {
         "xdg-open"
     };
     let mut child = std::process::Command::new(opener)
-        .arg(target)
+        .arg(&target)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1355,6 +1385,26 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn windows_is_given_the_checked_path_in_a_form_it_takes() {
+        let plain = |path: &str| plain_windows_path(Path::new(path));
+        // The real place of a file, as Windows writes it, and as its file
+        // manager wants it.
+        assert_eq!(
+            plain(r"\\?\C:\Users\a\book.xlsx"),
+            Some(PathBuf::from(r"C:\Users\a\book.xlsx"))
+        );
+        assert_eq!(
+            plain(r"C:\Users\a\book.xlsx"),
+            Some(PathBuf::from(r"C:\Users\a\book.xlsx"))
+        );
+        // A file on another machine is not handed over.
+        assert_eq!(plain(r"\\?\UNC\server\share\book.xlsx"), None);
+        assert_eq!(plain(r"\\server\share\book.xlsx"), None);
+        // The file manager reads a comma as the end of the path.
+        assert_eq!(plain(r"\\?\C:\Users\a\one,two.xlsx"), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn only_a_real_workbook_is_handed_to_another_app() {
@@ -1362,7 +1412,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("folder.xlsx")).unwrap();
         let real = dir.join("real.xlsx");
-        std::fs::write(&real, "").unwrap();
+        // Every workbook is a zip file, and a zip file starts like this.
+        std::fs::write(&real, b"PK\x03\x04 and the rest").unwrap();
+        // A workbook's name on something else: a program that opens files
+        // by what is in them would take this for a script.
+        let script = dir.join("script.xlsx");
+        std::fs::write(&script, "#!/bin/sh\necho run\n").unwrap();
+        let empty = dir.join("empty.xlsx");
+        std::fs::write(&empty, "").unwrap();
         let payload = dir.join("payload");
         std::fs::write(&payload, "#!/bin/sh\necho run\n").unwrap();
         // What a cloned repository can hold: a name that says workbook,
@@ -1378,6 +1435,8 @@ mod tests {
         // is handed over.
         assert_eq!(outside_target(&alias), Ok(real_place));
         assert!(outside_target(&disguised).is_err());
+        assert!(outside_target(&script).is_err());
+        assert!(outside_target(&empty).is_err());
         assert!(outside_target(&payload).is_err());
         assert!(outside_target(&dir.join("folder.xlsx")).is_err());
         assert!(outside_target(&dir.join("gone.xlsx")).is_err());
