@@ -202,7 +202,7 @@ pub fn show_book(
 
 /// What is being looked at and how large it is, over a hairline. Returns the
 /// block's rectangle.
-fn heading(ui: &mut Ui, t: Theme, width: f32, title: &str, summary: &str) -> Rect {
+pub fn heading(ui: &mut Ui, t: Theme, width: f32, title: &str, summary: &str) -> Rect {
     let (block, _) = ui.allocate_exact_size(vec2(width, 50.0), Sense::hover());
     let head = Rect::from_min_size(
         pos2(block.left() + MARGIN, block.top()),

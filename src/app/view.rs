@@ -281,7 +281,16 @@ impl App {
             if covered {
                 self.tabs[i].want_focus = false;
             }
-            if self.tabs[i].book.is_some() {
+            if let Some(kind) = self.tabs[i].outside {
+                let title = self.tabs[i].title.clone();
+                let ask =
+                    crate::outside::show(ui, &self.env, (&title, kind), editor_rect, TOP_INSET);
+                match ask {
+                    Some(crate::outside::Ask::OpenInApp) => self.queue.push(Action::OpenOutside),
+                    Some(crate::outside::Ask::QuickLook) => self.queue.push(Action::QuickLook),
+                    None => {}
+                }
+            } else if self.tabs[i].book.is_some() {
                 crate::grid::show_book(
                     ui,
                     &self.env,
@@ -418,11 +427,11 @@ impl App {
         let (prose, reading, table) = match self.tabs.get(self.active) {
             // A workbook has nothing to run or edit either. Its button hands
             // it to the app that can change it.
-            Some(b) if b.book.is_some() => (true, true, false),
+            Some(b) if b.view_only() => (true, true, false),
             Some(b) if !running => (b.prose || b.table, b.reading, b.table),
             _ => (false, false, false),
         };
-        let book = self.tabs.get(self.active).is_some_and(|b| b.book.is_some());
+        let book = self.tabs.get(self.active).is_some_and(|b| b.view_only());
         let k = motion::spring(
             &ctx,
             Id::unique("run.k"),

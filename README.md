@@ -194,6 +194,11 @@ them. Hidden sheets are shown and marked. Stoke does not change workbooks:
 to 200,000 rows and 200 columns of a sheet are shown, and the sheet says so
 when part of it is left out.
 
+Presentations, PDFs, Word documents and the older kinds of spreadsheet are
+not shown in Stoke. Opening one gives a tab that says so, with **Open in
+App**, which hands the file to the program your system uses for it, and on
+macOS **Quick Look**, which previews it without opening that program.
+
 **Go to File** (`Ctrl+P`) opens a file by typing part of its name. The command
 palette (`Ctrl+Shift+P`) lists every action.
 

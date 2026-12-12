@@ -53,6 +53,9 @@ pub struct Buffer {
     /// The workbook this tab shows, if it shows one. Such a tab has no text
     /// of its own: the file is looked at and never written.
     pub book: Option<crate::book::Book>,
+    /// What kind of document this is, if it is one Stoke does not show
+    /// itself and hands to another app. Such a tab has no text either.
+    pub outside: Option<crate::outside::Kind>,
     pub hl: Highlighter,
     saved_hash: u64,
     /// Selection as (anchor, head) char offsets, refreshed every frame.
@@ -93,6 +96,7 @@ impl Buffer {
             table: false,
             sheet: None,
             book: None,
+            outside: None,
             hl: Highlighter::default(),
             saved_hash: 0,
             sel: (0, 0),
@@ -114,10 +118,7 @@ impl Buffer {
         // file, and reading one never ends. So only a regular file is read,
         // and no more of it than the limit, however long it claims to be.
         use std::io::Read;
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("not a regular file".into());
-        }
+        let file = crate::files::open_regular(path).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
         file.take(MAX_FILE + 1)
             .read_to_end(&mut bytes)
@@ -159,11 +160,33 @@ impl Buffer {
         b
     }
 
+    /// A tab for a document that is handed to another app.
+    pub fn open_outside(serial: u64, path: &Path, kind: crate::outside::Kind) -> Self {
+        let mut b = Self::untitled(serial, 1);
+        b.title = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "document".into());
+        b.path = Some(path.to_path_buf());
+        b.classify();
+        // Whatever its name suggests, it is not read or edited here.
+        b.prose = false;
+        b.table = false;
+        b.reading = false;
+        b.outside = Some(kind);
+        b
+    }
+
+    /// Whether the tab only shows a file, and holds none of it as text.
+    pub fn view_only(&self) -> bool {
+        self.book.is_some() || self.outside.is_some()
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
-        // A workbook's tab holds none of the workbook. Writing the tab's
-        // text would put nothing where the workbook was.
-        if self.book.is_some() {
-            return Err("a workbook is shown here, not edited".into());
+        // Such a tab holds none of its file. Writing the tab's text would
+        // put nothing where the file was.
+        if self.view_only() {
+            return Err("this file is shown here, not edited".into());
         }
         let Some(path) = self.path.clone() else {
             return Err("no file name".into());
@@ -883,6 +906,26 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_handed_to_another_app_is_never_written() {
+        let dir = std::env::temp_dir().join(format!("stoke-handed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("talk.pptx");
+        let before = b"PK\x03\x04 slides, as far as this test goes".to_vec();
+        std::fs::write(&path, &before).unwrap();
+
+        let mut b = Buffer::open_outside(1, &path, crate::outside::Kind::Slides);
+        assert_eq!(b.title, "talk.pptx");
+        assert!(b.view_only());
+        assert!(b.text.is_empty() && !b.dirty && !b.prose && !b.table);
+        // The tab holds none of the file. Saving it would empty the file.
+        assert!(b.save().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // An ordinary tab is not view only.
+        assert!(!Buffer::untitled(2, 1).view_only());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_workbook_is_looked_at_and_never_written() {

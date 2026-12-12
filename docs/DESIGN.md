@@ -390,14 +390,36 @@ characters on one line, by the helper and again by the window: a name is
 drawn on a tab every frame, and one a megabyte long would cost the window
 hundreds of megabytes to lay out.
 
-**Open in App** hands the workbook to the system's own program for it. First
-it finds where the file really is and checks that this is a regular file with
-a workbook's name that starts as a zip file does: a name in a cloned folder
-can be a link to a program, and the system runs what a link points at, and
-some systems choose the program by what is in a file. The path that was
-checked is the one handed over. A workbook with macros is handed over like
-any other, as a double-click in the file manager would: the spreadsheet
-program's own guard against macros is what applies.
+## Files handed to other apps
+
+A presentation, a PDF, a Word document or an older spreadsheet is not shown.
+Its tab says what it is and offers **Open in App**, which hands it to the
+program the system uses for it, and on macOS **Quick Look**. A workbook's tab
+has **Open in App** as well, for changing what Stoke only shows.
+
+Handing a file to the system is what a double-click in the file manager does,
+and for some files that means running them. `src/outside.rs` therefore hands
+over only a fixed list of document kinds, and only a file that really is one.
+It finds where the file really is, since a name in a cloned folder can be a
+link to a program, and the system runs what a link points at. It requires a
+regular file whose own name has a listed ending, and whose first bytes are
+those its kind starts with: a zip file's for the newer office formats, and so
+on. Some systems choose the program by what is in a file, and would take a
+script with a document's name for a script. The path that was checked is the
+one handed over. A workbook with macros is handed over like any other, as a
+double-click would: the spreadsheet program's own guard against macros is
+what applies.
+
+A file is taken for such a document only when it also starts as one. A
+private key ends in `.key`, as a Keynote presentation does, and is text: it
+opens in the editor like any other text. When the system has no app for a
+document, the tab says so instead of doing nothing.
+
+Files are opened through `src/files.rs`, which takes only a regular file. A
+named pipe can be given a document's name too, and opening one the plain way
+waits until something writes to it.
+
+Like a workbook's, such a tab holds no text and refuses to be saved.
 
 ## Title bar
 
@@ -440,6 +462,8 @@ the strip has no height there.
 | `src/grid.rs` | The table view, for CSV files and for workbooks |
 | `src/office.rs` | Reads a workbook's sheets, in the helper process |
 | `src/book.rs` | Runs the helper within limits; a workbook open in a tab |
+| `src/outside.rs` | Documents handed to the system's own app, and the checks before that |
+| `src/files.rs` | Opens a file only if it is a regular file |
 | `src/reader.rs` | The reading view for Markdown and text |
 | `src/pictures.rs` | Loads a document's pictures, from its folder only |
 | `src/kind.rs` | Kinds of file, for icons and colours |
