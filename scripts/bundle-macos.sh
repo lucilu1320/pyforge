@@ -2,7 +2,7 @@
 # Builds Stoke.app, a macOS application you can double-click.
 #
 #     ./scripts/bundle-macos.sh             build target/Stoke.app
-#     ./scripts/bundle-macos.sh --install   also copy it to /Applications
+#     ./scripts/bundle-macos.sh --install   put it in /Applications instead
 #
 # Run it on a Mac, from anywhere inside the repository.
 set -eu
@@ -101,6 +101,9 @@ fi
 if [ "${1:-}" = "--install" ]; then
     rm -rf /Applications/Stoke.app
     cp -R "$app" /Applications/
+    # The copy in target/ has done its job. Left there, the system finds it
+    # as well and lists Stoke twice among the apps.
+    rm -rf "$app"
     echo "Installed /Applications/Stoke.app"
 else
     echo "Built $app"
